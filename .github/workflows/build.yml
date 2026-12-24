@@ -24,15 +24,20 @@ jobs:
 
           import net.minecraft.client.gui.Gui;
 
-          /** Fundo animado com pontos flutuantes, sem criar objetos por quadro. */
+          /** Grade tecnologica e pontos de luz, sem criar objetos por quadro. */
           public final class Background {
               public static void particles(int width, int height) {
-                  double t = (System.currentTimeMillis() % 100000000L) / 1000.0;
-                  for (int i = 0; i < 60; i++) {
+                  if (!Theme.effects) return;
+                  double t = (System.currentTimeMillis() % 100000000L) / 1000.0 * Theme.speed / 100.0;
+                  int move = (int) (t * 8 % 24);
+                  for (int x = move; x < width; x += 24) Gui.drawRect(x, 0, x + 1, height, 0x07000000 | Theme.accent);
+                  for (int y = move; y < height; y += 24) Gui.drawRect(0, y, width, y + 1, 0x07000000 | Theme.accent);
+                  for (int i = 0; i < 30; i++) {
                       int x = (int) ((i * 97 + t * (3 + i % 5)) % width);
                       int y = height - (int) ((i * 53 + t * (8 + i % 7)) % height);
                       int s = i % 9 == 0 ? 2 : 1;
-                      Gui.drawRect(x, y, x + s, y + s, i % 3 == 0 ? 0x9000E5FF : 0x50FFFFFF);
+                      Gui.drawRect(x - 1, y - 1, x + s + 1, y + s + 1, 0x20000000 | Theme.accent);
+                      Gui.drawRect(x, y, x + s, y + s, 0xB0000000 | Theme.accent);
                   }
               }
           }
@@ -46,6 +51,8 @@ jobs:
           import net.minecraftforge.client.event.RenderPlayerEvent;
           import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
           import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import org.lwjgl.input.Keyboard;
+          import org.lwjgl.opengl.Display;
 
           /**
            * Camera livre 360: o mouse gira so a camera. Os angulos do jogador sao trocados
@@ -60,7 +67,7 @@ jobs:
 
               public Camera() {
                   super("Perspective", Category.VISUAL);
-                  key = 47; // V
+                  value = 47; // tecla de segurar (V)
               }
 
               @Override
@@ -85,9 +92,9 @@ jobs:
                           super.mouseXYChange();
                           Minecraft game = Minecraft.getMinecraft();
                           float f = game.gameSettings.mouseSensitivity * 0.6F + 0.2F;
-                          float speed = f * f * f * 8.0F * 0.15F;
+                          float speed = f * f * f * 8.0F * 0.15F * scale;
                           yaw += deltaX * speed;
-                          pitch -= deltaY * speed * (game.gameSettings.invertMouse ? -1 : 1);
+                          pitch -= deltaY * speed * (game.gameSettings.invertMouse != background ? -1 : 1);
                           pitch = Math.max(-90F, Math.min(90F, pitch));
                           deltaX = 0;
                           deltaY = 0;
@@ -103,6 +110,11 @@ jobs:
                   if (p == null) return;
                   if (e.phase == TickEvent.Phase.END) {
                       restore();
+                      return;
+                  }
+                  int hold = value < 1 ? Keyboard.KEY_V : (int) value;
+                  if (mc.currentScreen != null || !Display.isActive() || !Keyboard.isKeyDown(hold)) {
+                      if (started) onDisable();
                       return;
                   }
                   if (!started) start(mc);
@@ -196,7 +208,7 @@ jobs:
               public void drawScreen(int mx, int my, float t) {
                   drawRect(0, 0, width, height, 0xA0000000);
                   UI.panel(x, y, 280, 230);
-                  Icons.draw("Chat", x + 10, y + 7, 16, 0x19C3F5);
+                  Icons.draw("Chat", x + 10, y + 7, 16, Theme.accent);
                   UI.text("BEDLAY CHAT EDITOR", x + 32, y + 12, 0.9F, UI.WHITE);
                   for (int i = 0; i < NAMES.length; i++) {
                       int ry = y + 30 + i * 16;
@@ -385,10 +397,10 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Badlayon Client", version = "1.1", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlay Client", version = "1.8", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
-                      new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Badlayon Client");
+                      new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
               private File configFile;
               private ModuleManager manager;
 
@@ -442,6 +454,29 @@ jobs:
                   manager.register(new Mods5.Tnt(), false);
                   manager.register(new Mods5.Weather(), false);
                   manager.register(new Mods5.MobNames(), false);
+                  manager.register(new Mods6.NoHurtCam(), false);
+                  manager.register(new Mods6.HideArmor(), false);
+                  manager.register(new Mods7.Speed(), false);
+                  manager.register(new Mods7.Arrows(), false);
+                  manager.register(new Mods7.Light(), false);
+                  manager.register(new Mods7.Biome(), false);
+                  manager.register(new Mods7.Days(), false);
+                  manager.register(new Mods7.Durability(), false);
+                  manager.register(new Mods7.Health(), false);
+                  manager.register(new Mods8.Glint(), false);
+                  manager.register(new Mods8.ItemPhysic(), false);
+                  manager.register(new Mods8.Shinypots(), false);
+                  manager.register(new Mods7.Online(), false);
+                  manager.register(new Mods9.Counter("Contador de Perolas", "Perolas", net.minecraft.init.Items.ender_pearl), false);
+                  manager.register(new Mods9.Counter("Contador de Macas", "Macas douradas", net.minecraft.init.Items.golden_apple), false);
+                  manager.register(new Mods9.Counter("Contador de Pocoes", "Pocoes", net.minecraft.init.Items.potionitem), false);
+                  manager.register(new Mods9.Health(), false);
+                  manager.register(new Mods9.Food(), false);
+                  manager.register(new Mods9.Xp(), false);
+                  manager.register(new Mods9.Slots(), false);
+                  manager.register(new Mods9.Today(), false);
+                  manager.register(new Mods9.Angle(), false);
+                  manager.register(new Mods9.Resources(), false);
                   manager.register(new Mods3.AutoTip(), false);
                   manager.register(new Camera(), false);
                   manager.register(new Mods3.MiniMap(), false);
@@ -494,7 +529,8 @@ jobs:
           public final class Fps {
               public static final String[] NAMES = {"Sem Particulas", "Part. Blocos", "Part. Fumaca e Fogo",
                       "Part. Explosoes", "Part. Agua", "Part. Combate", "Sem Flechas", "Itens Proximos",
-                      "Mobs Proximos", "Sem Armor Stand", "Sem Fogo na Tela"};
+                      "Mobs Proximos", "Sem Armor Stand", "Sem Fogo na Tela", "Particulas Distantes", "Limite de Particulas",
+                      "Sem Sombras", "Orbs Proximos", "Entity Culling"};
 
               public static final String EXTRA = "Nomes Distantes";
 
@@ -505,6 +541,12 @@ jobs:
                   m.register(new Mobs(), false);
                   m.register(new Stands(), false);
                   m.register(new Fire(), false);
+                  m.register(new Option("Particulas Distantes"), false);
+                  m.register(new Option("Limite de Particulas"), false);
+                  m.register(new Mods8.NoShadows(), false);
+                  m.register(new EntityRange("Orbs Proximos", net.minecraft.entity.item.EntityXPOrb.class, 0.25, 1.0), false);
+                  m.register(new Mods8.Culling(), false);
+                  m.register(new Mods8.Background(), false);
               }
 
               public static class Option extends Module {
@@ -515,11 +557,16 @@ jobs:
               public static class Particles extends EffectRenderer {
                   private final ModuleManager m;
                   private final Module[] on = new Module[6];
+                  private Module far, limit;
+                  private int count;
+                  private long window;
 
                   public Particles(World world, TextureManager textures, ModuleManager m) {
                       super(world, textures);
                       this.m = m;
                       for (int i = 0; i < 6; i++) on[i] = m.find(NAMES[i]);
+                      far = m.find("Particulas Distantes");
+                      limit = m.find("Limite de Particulas");
                   }
 
                   private boolean on(int i) { return on[i].isEnabled(); }
@@ -534,6 +581,13 @@ jobs:
                       if (on(4) && (fx instanceof EntityRainFX || fx instanceof EntitySplashFX
                               || fx instanceof EntityDropParticleFX || fx instanceof EntityBubbleFX)) return;
                       if (on(5) && (fx instanceof EntityCrit2FX || fx instanceof EntitySpellParticleFX)) return;
+                      Entity view = Minecraft.getMinecraft().thePlayer;
+                      if (far.isEnabled() && view != null && view.getDistanceSqToEntity(fx) > 256) return;
+                      if (limit.isEnabled()) {
+                          long now = System.currentTimeMillis();
+                          if (now - window > 50) { window = now; count = 0; }
+                          if (++count > 30) return;
+                      }
                       super.addEffect(fx);
                   }
 
@@ -786,7 +840,7 @@ jobs:
                   add("TeamSpeak", 6, "Conversa por voz", "l 3 9 3 6;l 3 6 6 2;l 6 2 10 2;l 10 2 13 6;l 13 6 13 9;r 1.5 8 3 6;r 11.5 8 3 6");
                   add("Replay", 6, "Gravar partidas", "o 8 8 6.5;l 6 5 11 8;l 11 8 6 11;l 6 11 6 5");
                   add("SkyblockAddons", 6, "Extras de Skyblock", "l 2 6 8 3;l 8 3 14 6;l 14 6 8 9;l 8 9 2 6;l 2 6 8 15;l 14 6 8 15");
-                  add("Perspective", 1, "Camera livre 360 (V)", "r 2 5 9 7;l 11 8 15 5;l 15 5 15 12;l 15 12 11 9");
+                  add("Perspective", 1, "Segure V: camera 360", "r 2 5 9 7;l 11 8 15 5;l 15 5 15 12;l 15 12 11 9");
                   add("Sem Particulas", 7, "Remove todas", "o 8 8 6;l 4 4 12 12");
                   add("Part. Blocos", 7, "Sem quebra de bloco", "r 3 3 5 5;d 12 5 1.2;d 6 12 1.5;d 11 11 1");
                   add("Part. Fumaca e Fogo", 7, "Sem fumaca e chama", "l 8 1 12 8;l 12 8 11 13;l 11 13 5 13;l 5 13 4 8;l 4 8 8 1;d 8 11 1.8");
@@ -805,11 +859,62 @@ jobs:
                   add("Nomes Distantes", 7, "Nomes de mobs perto", "l 2 5 14 5;l 14 5 14 11;l 14 11 2 11;l 2 11 2 5;l 5 8 11 8");
               }
 
+              static {
+                  add("No Hurt Cam", 2, "Camera sem balanco", "r 2 5 9 7;l 11 8 15 5;l 15 5 15 12;l 15 12 11 9;l 2 14 13 2");
+                  add("Hide Armor", 1, "Esconde armadura", "l 3 3 6 2;l 10 2 13 3;l 6 2 10 2;l 3 3 4 14;l 13 3 12 14;l 4 14 12 14;l 1 15 15 1");
+                  add("Velocidade", 0, "Blocos por segundo", "l 2 5 9 5;l 4 8 11 8;l 2 11 9 11;l 10 3 15 8;l 15 8 10 13");
+                  add("Contador de Flechas", 2, "Flechas restantes", "l 2 14 13 3;l 13 3 9 3;l 13 3 13 7;l 2 11 5 14");
+                  add("Nivel de Luz", 3, "Luz onde esta", "o 8 6 4.5;l 6 12 10 12;l 7 14.5 9 14.5");
+                  add("Bioma", 3, "Bioma atual", "l 1 13 6 5;l 6 5 9 10;l 9 10 11 7;l 11 7 15 13;l 1 13 15 13");
+                  add("Contador de Dias", 3, "Dia do mundo", "l 2 3 14 3;l 14 3 14 14;l 14 14 2 14;l 2 14 2 3;l 2 6 14 6;d 8 10 1.5");
+                  add("Alerta de Quebra", 4, "Item quase quebrando", "l 3 13 7 9;l 9 7 13 3;l 6 4 9 7;l 7 9 10 12");
+                  add("Alerta de Vida", 2, "Aviso de vida baixa", "d 5.2 6 3.2;d 10.8 6 3.2;t 2.3 7.5 13.7 7.5 8 14");
+                  add("Particulas Distantes", 7, "So particulas perto", "o 8 8 2;o 8 8 6;d 14 2 1.2");
+                  add("Limite de Particulas", 7, "Maximo por instante", "d 4 5 1.3;d 8 5 1.3;d 12 5 1.3;l 2 9 14 9;l 2 12 14 12");
+                  add("Sem Sombras", 7, "Sem sombra em baixo", "d 8 5 3.5;l 4 13 12 13;l 2 15 14 2");
+                  add("Orbs Proximos", 7, "XP so de perto", "o 8 8 4;d 8 8 1.5;o 8 8 7");
+                  add("Entity Culling", 7, "Mobs atras de parede", "r 9 2 3 12;d 4 8 2.5;l 1 14 14 1");
+                  add("FPS em Segundo Plano", 7, "Economiza fora do jogo", "r 2 3 12 8;l 5 14 11 14;l 8 11 8 14;l 6 5 6 9;l 10 5 10 9");
+                  add("Jogadores Online", 5, "Pessoas no servidor", "d 5 5 2.2;d 11 5 2.2;l 2 13 5 9;l 5 9 8 13;l 8 13 11 9;l 11 9 14 13");
+                  add("Contador de Perolas", 2, "Perolas do fim", "o 8 8 6;d 8 8 2.5");
+                  add("Contador de Macas", 2, "Macas douradas", "o 8 9.5 5.5;l 8 4 9 1;l 9 3 12 2");
+                  add("Contador de Pocoes", 2, "Pocoes no inventario", "l 6 2 10 2;l 8 2 8 6;o 8 10.5 4.5;d 8 11.5 2");
+                  add("Vida em Numeros", 0, "Vida exata", "l 8 3 8 13;l 3 8 13 8");
+                  add("Fome e Saturacao", 0, "Comida e saturacao", "d 6 6 4;l 8 8 13 13;d 13.5 12 1.3;d 12 13.5 1.3");
+                  add("Nivel de XP", 0, "Experiencia", "l 3 9 8 3;l 8 3 13 9;l 3 14 8 8;l 8 8 13 14");
+                  add("Slots Livres", 4, "Espaco no inventario", "l 2 2 7 2;l 7 2 7 7;l 7 7 2 7;l 2 7 2 2;r 9 9 5 5");
+                  add("Data", 0, "Dia de hoje", "l 2 3 14 3;l 14 3 14 14;l 14 14 2 14;l 2 14 2 3;l 5 1 5 5;l 11 1 11 5;d 8 9 2");
+                  add("Angulo", 0, "Yaw e pitch", "l 2 14 14 14;l 2 14 12 3;o 2 14 7");
+                  add("Recursos BedWars", 2, "Ferro ouro diamante", "r 2 10 5 4;r 9 10 5 4;t 8 1 12 6 4 6");
+                  add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
+                  add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
+                  add("_cat3", -1, "", "d 5.4 8.8 1.1");
+                  add("_cat4", -1, "", "d 10.6 8.8 1.1;t 7 11.3 9 11.3 8 12.5");
+              }
+
+              /** Gato branco e preto. */
+              public static void cat(int x, int y, int size) {
+                  draw("_cat1", x, y, size, 0xFFFFFF);
+                  draw("_cat2", x, y, size, 0x101014);
+                  draw("_cat3", x, y, size, 0xFFFFFF);
+                  draw("_cat4", x, y, size, 0x101014);
+              }
+
+              private static double side(double x, double y, double ax, double ay, double bx, double by) {
+                  return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / Math.hypot(bx - ax, by - ay);
+              }
+
               private static double dist(double x, double y, String[] p) {
                   double a = Double.parseDouble(p[1]), b = Double.parseDouble(p[2]), c = Double.parseDouble(p[3]);
                   if (p[0].equals("o")) return Math.abs(Math.hypot(x - a, y - b) - c) - 0.7;
                   if (p[0].equals("d")) return Math.hypot(x - a, y - b) - c;
+                  if (p[0].equals("h")) return Math.max(Math.hypot(x - a, y - b) - c, x - a);
                   double d = Double.parseDouble(p[4]);
+                  if (p[0].equals("t")) {
+                      double e = Double.parseDouble(p[5]), f = Double.parseDouble(p[6]);
+                      double s1 = side(x, y, a, b, c, d), s2 = side(x, y, c, d, e, f), s3 = side(x, y, e, f, a, b);
+                      return Math.min(Math.max(s1, Math.max(s2, s3)), Math.max(-s1, Math.max(-s2, -s3)));
+                  }
                   if (p[0].equals("r")) return Math.max(Math.max(a - x, x - a - c), Math.max(b - y, y - b - d));
                   double vx = c - a, vy = d - b;
                   double t = Math.max(0, Math.min(1, ((x - a) * vx + (y - b) * vy) / (vx * vx + vy * vy)));
@@ -853,35 +958,45 @@ jobs:
           import java.util.List;
           import net.minecraft.client.gui.GuiScreen;
           import net.minecraft.client.gui.GuiTextField;
-          import org.lwjgl.input.Keyboard;
+          import net.minecraft.client.gui.ScaledResolution;
           import org.lwjgl.input.Mouse;
+          import org.lwjgl.opengl.GL11;
 
+          /** Abas em cima, categorias a esquerda e grade compacta com rolagem. */
           public class MenuGui extends GuiScreen {
-              private static final String[][] CATS = {{"Todos", "Keystrokes"}, {"HUD", "FPS"}, {"Visual", "Crosshair"},
-                  {"PvP", "Combo Counter"}, {"Itens", "Item Counter"}, {"Mundo", "MiniMap"}, {"Social", "Chat"}, {"Extras", "Replay"}, {"FPS", "Sem Particulas"}};
-              private static final int[] CAT_IDS = {-1, 0, 1, 2, 4, 3, 5, 6, 7};
+              private static final String[][] CATS = {{"All", "Keystrokes"}, {"Popular", "Alerta de Vida"},
+                      {"PvP", "Combo Counter"}, {"Performance", "FPS"}, {"HUD", "Coordenadas"}, {"World", "MiniMap"},
+                      {"Visual", "Crosshair"}, {"Chat", "Chat"}, {"Inventory", "Item Counter"}, {"Utility", "Replay"}};
+              private static final int[] IDS = {-1, -2, 2, 7, 0, 3, 1, 5, 4, 6};
+              private static final String POPULAR = "|FPS|CPS|Keystrokes|Armadura|Pocoes|ToggleSprint|Zoom (tecla C)|"
+                      + "Fullbright|Crosshair|Scoreboard|Chat|Perspective|Ping|Coordenadas|";
 
               private final ModuleManager manager;
               private final List<Icons.Info> shown = new ArrayList<Icons.Info>();
               private final long opened = System.currentTimeMillis();
               private GuiTextField search;
-              private int cat, page, left, top, w, h, cols, rows;
-              private boolean onlyOn;
+              private int cat, left, top, w, h, cols, pressX, pressY, last = -1;
+              private float scroll, target;
+              private boolean moved, pressing;
 
               public MenuGui(ModuleManager manager) {
+                  this(manager, 0);
+              }
+
+              public MenuGui(ModuleManager manager, int cat) {
                   this.manager = manager;
+                  this.cat = cat;
               }
 
               @Override
               public void initGui() {
-                  w = Math.min(width - 8, 430);
-                  h = Math.min(height - 8, 260);
+                  w = Math.min(width - 10, 366);
+                  h = Math.min(height - 10, 226);
                   left = (width - w) / 2;
                   top = (height - h) / 2;
-                  cols = Math.max(1, (w - 80) / 80);
-                  rows = Math.max(1, (h - 46) / 80);
+                  cols = Math.max(1, (w - 84) / 55);
                   String old = search == null ? "" : search.getText();
-                  search = new GuiTextField(0, fontRendererObj, left + w - 118, top + 7, 108, 12);
+                  search = new GuiTextField(0, fontRendererObj, left + w - 90, top + 27, 82, 10);
                   search.setEnableBackgroundDrawing(false);
                   search.setText(old);
                   filter();
@@ -891,112 +1006,155 @@ jobs:
                   shown.clear();
                   String q = search.getText().toLowerCase();
                   for (Icons.Info i : Icons.ALL.values()) {
-                      Module m = manager.find(i.name);
-                      if (cat > 0 && i.cat != CAT_IDS[cat]) continue;
-                      if (onlyOn && (m == null || !m.isEnabled())) continue;
+                      if (i.cat < 0) continue;
+                      if (IDS[cat] >= 0 && i.cat != IDS[cat]) continue;
+                      if (IDS[cat] == -2 && !POPULAR.contains("|" + i.name + "|")) continue;
                       if (i.name.toLowerCase().contains(q)) shown.add(i);
                   }
-                  page = Math.max(0, Math.min(page, pages() - 1));
+                  target = Math.max(0, Math.min(target, maxScroll()));
               }
 
-              private int pages() {
-                  return Math.max(1, (shown.size() + cols * rows - 1) / (cols * rows));
-              }
+              private int areaH() { return h - 58; }
+              private int maxScroll() { return Math.max(0, (shown.size() + cols - 1) / cols * 57 - areaH()); }
+              private int cx(int n) { return left + 76 + (n % cols) * 55; }
+              private int cy(int n) { return top + 46 + (n / cols) * 57 - (int) scroll; }
 
-              private int cx(int n) { return left + 76 + (n % cols) * 80; }
-              private int cy(int n) { return top + 30 + (n / cols) * 80; }
+              private void tab(String s, int x, int wide, boolean sel, int mx, int my) {
+                  boolean hover = UI.over(mx, my, x, top + 23, wide, 16);
+                  UI.round(x, top + 23, wide, 16, sel ? UI.ACCENT : hover ? UI.HOVER : UI.CARD);
+                  UI.center(s, x + wide / 2, top + 28, 0.7F, sel ? 0xFF05080C : UI.WHITE);
+              }
 
               @Override
               public void drawScreen(int mx, int my, float t) {
-                  drawRect(0, 0, width, height, 0xA0000000);
+                  drawRect(0, 0, width, height, 0x60000000);
+                  scroll += (target - scroll) * 0.35F;
                   UI.panel(left, top, w, h);
-                  drawRect(left + 70, top + 26, left + 71, top + h - 6, 0xFF25313F);
-                  UI.text("BADLAYON", left + 10, top + 9, 1.1F, UI.ACCENT);
-                  UI.round(left + w - 124, top + 4, 118, 17, UI.CARD);
+                  Icons.cat(left + 6, top + 3, 17);
+                  UI.text("BEDLAY", left + 27, top + 8, 1F, UI.WHITE);
+                  UI.text("\u2715", left + w - 14, top + 7, 1F, UI.MUTED);
+                  tab("MODS", left + 5, 66, true, mx, my);
+                  tab("SETTINGS", left + 75, 54, false, mx, my);
+                  tab("PROFILES", left + 132, 54, false, mx, my);
+                  tab("THEMES", left + 189, 48, false, mx, my);
+                  UI.round(left + w - 96, top + 23, 90, 16, UI.CARD);
                   search.drawTextBox();
-                  if (search.getText().length() == 0) UI.text("Pesquisar mod...", left + w - 118, top + 9, 0.8F, UI.MUTED);
+                  if (search.getText().length() == 0) UI.text("Search...", left + w - 90, top + 28, 0.7F, UI.MUTED);
+                  UI.center("Filter", left + 38, top + 44, 0.7F, UI.MUTED);
                   for (int i = 0; i < CATS.length; i++) {
-                      int y = top + 26 + i * 16;
+                      int y = top + 53 + i * 14;
                       boolean sel = cat == i;
-                      if (sel || UI.over(mx, my, left + 4, y, 62, 15)) UI.round(left + 4, y, 62, 15, sel ? UI.HOVER : UI.CARD);
-                      if (sel) drawRect(left + 4, y + 3, left + 6, y + 13, UI.ACCENT);
-                      Icons.draw(CATS[i][1], left + 9, y + 3, 10, sel ? 0x19C3F5 : 0x7F90A3);
-                      UI.text(CATS[i][0], left + 23, y + 5, 0.75F, sel ? UI.WHITE : UI.MUTED);
+                      if (sel || UI.over(mx, my, left + 5, y, 66, 13)) UI.round(left + 5, y, 66, 13, sel ? UI.ACCENT : UI.HOVER);
+                      Icons.draw(CATS[i][1], left + 10, y + 2, 9, sel ? 0x05080C : 0xFFFFFF);
+                      UI.text(CATS[i][0], left + 23, y + 4, 0.65F, sel ? 0xFF05080C : UI.WHITE);
                   }
-                  UI.button(onlyOn ? "Ver todos" : "So ativos", left + 4, top + h - 40, 62, 15, mx, my);
-                  UI.button("Editar HUD", left + 4, top + h - 22, 62, 15, mx, my);
-                  for (int n = 0; n < cols * rows && page * cols * rows + n < shown.size(); n++) {
-                      card(shown.get(page * cols * rows + n), cx(n), cy(n), mx, my);
-                  }
-                  UI.button("<", left + w - 90, top + h - 15, 20, 12, mx, my);
-                  UI.center((page + 1) + "/" + pages(), left + w - 50, top + h - 12, 0.7F, UI.MUTED);
-                  UI.button(">", left + w - 30, top + h - 15, 20, 12, mx, my);
-                  UI.text("Esquerdo: ligar  |  Direito: configurar", left + 76, top + h - 12, 0.6F, UI.MUTED);
-                  UI.curtain(width, height, opened);
-              }
+                  UI.button("Edit GUI", left + 5, top + h - 18, 66, 14, mx, my);
 
-              private void card(Icons.Info i, int x, int y, int mx, int my) {
-                  Module m = manager.find(i.name);
-                  boolean on = m != null && m.isEnabled();
-                  boolean hover = m != null && UI.over(mx, my, x, y, 76, 76);
-                  if (hover || on) UI.round(x - 1, y - 1, 78, 78, hover ? UI.ACCENT : 0xFF12688A);
-                  UI.round(x, y, 76, 76, hover ? UI.HOVER : UI.CARD);
-                  Icons.draw(i.name, x + 27, y + 6, 22, m == null ? 0x4A5868 : on ? 0x19C3F5 : 0xFFFFFF);
-                  UI.center(i.name.replace(" (tecla C)", ""), x + 38, y + 33, 0.75F, m == null ? UI.MUTED : UI.WHITE);
-                  UI.center(i.desc, x + 38, y + 43, 0.5F, UI.MUTED);
-                  if (m == null) {
-                      UI.center("Em breve", x + 38, y + 62, 0.7F, UI.MUTED);
-                      return;
+                  int scale = new ScaledResolution(mc).getScaleFactor();
+                  GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                  GL11.glScissor(left * scale, mc.displayHeight - (top + 46 + areaH()) * scale, w * scale, areaH() * scale);
+                  String hint = "Esquerdo: ligar  |  Direito ou \u2699: configurar";
+                  for (int n = 0; n < shown.size(); n++) {
+                      int y = cy(n);
+                      if (y + 54 < top + 46 || y > top + 46 + areaH()) continue;
+                      Icons.Info i = shown.get(n);
+                      Module m = manager.find(i.name);
+                      boolean on = m != null && m.isEnabled();
+                      boolean hover = UI.over(mx, my, cx(n), y, 52, 54) && UI.over(mx, my, left + 76, top + 46, w - 76, areaH());
+                      if (hover) hint = i.name + ": " + i.desc;
+                      if (hover || on) UI.round(cx(n) - 1, y - 1, 54, 56, hover ? UI.ACCENT : 0x90000000 | Theme.accent);
+                      UI.round(cx(n), y, 52, 54, hover ? UI.HOVER : UI.CARD);
+                      float size = Math.min(0.55F, 48F / fontRendererObj.getStringWidth(i.name));
+                      UI.center(i.name, cx(n) + 26, y + 5, size, m == null ? UI.MUTED : UI.WHITE);
+                      UI.round(cx(n) + 14, y + 12, 24, 24, on ? 0x40000000 | Theme.accent : 0x20FFFFFF);
+                      if (on) drawRect(cx(n) + 46, y + 3, cx(n) + 49, y + 6, 0xFF3DDC84);
+                      Icons.draw(i.name, cx(n) + 17, y + 15, 18, m == null ? 0x4A5868 : on ? Theme.accent : 0xFFFFFF);
+                      if (m == null) {
+                          UI.center("Em breve", cx(n) + 26, y + 43, 0.55F, UI.MUTED);
+                      } else {
+                          UI.toggle(cx(n) + 8, y + 39, on);
+                          UI.text("\u2699", cx(n) + 39, y + 40, 0.9F, UI.ACCENT);
+                      }
                   }
-                  if (m.key != 0) UI.text(Keyboard.getKeyName(m.key), x + 4, y + 4, 0.5F, UI.ACCENT);
-                  UI.toggle(x + 8, y + 58, on);
-                  UI.round(x + 40, y + 57, 30, 13, 0xFF0E151D);
-                  UI.center("Config", x + 55, y + 61, 0.6F, UI.ACCENT);
+                  GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                  if (maxScroll() > 0) {
+                      int bar = Math.max(14, areaH() * areaH() / (areaH() + maxScroll()));
+                      UI.round(left + w - 6, top + 46 + (int) ((areaH() - bar) * scroll / maxScroll()), 3, bar, UI.ACCENT);
+                  }
+                  UI.text(hint, left + 76, top + h - 9, 0.55F, UI.MUTED);
+                  UI.curtain(width, height, opened);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
                   search.mouseClicked(mx, my, button);
+                  if (UI.over(mx, my, left + w - 18, top + 3, 14, 16)) { mc.displayGuiScreen(null); return; }
+                  if (UI.over(mx, my, left + 75, top + 23, 54, 16)) { mc.displayGuiScreen(new PerformanceGui(this, manager)); return; }
+                  if (UI.over(mx, my, left + 132, top + 23, 54, 16)) { mc.displayGuiScreen(new ProfilesGui(manager, this)); return; }
+                  if (UI.over(mx, my, left + 189, top + 23, 48, 16)) { mc.displayGuiScreen(new ThemeGui(this)); return; }
+                  if (UI.over(mx, my, left + 5, top + h - 18, 66, 14)) { mc.displayGuiScreen(new HudEditorGui(manager)); return; }
+                  for (int i = 0; i < CATS.length; i++) {
+                      if (UI.over(mx, my, left + 5, top + 53 + i * 14, 66, 13)) {
+                          cat = i;
+                          target = scroll = 0;
+                          filter();
+                          return;
+                      }
+                  }
+                  if (!UI.over(mx, my, left + 76, top + 46, w - 76, areaH())) return;
+                  pressing = true;
+                  moved = false;
+                  pressX = mx;
+                  pressY = last = my;
                   if (button == 1) {
-                      // direito: so abre as configuracoes
-                      for (int n = 0; n < cols * rows && page * cols * rows + n < shown.size(); n++) {
-                          Module m = manager.find(shown.get(page * cols * rows + n).name);
-                          if (m != null && UI.over(mx, my, cx(n), cy(n), 76, 76)) {
-                              mc.displayGuiScreen(new SettingsGui(manager, m));
-                              return;
-                          }
+                      pressing = false;
+                      click(mx, my, true);
+                  }
+              }
+
+              private void click(int mx, int my, boolean settings) {
+                  for (int n = 0; n < shown.size(); n++) {
+                      Module m = manager.find(shown.get(n).name);
+                      if (m == null || !UI.over(mx, my, cx(n), cy(n), 52, 54)) continue;
+                      if (settings || UI.over(mx, my, cx(n) + 33, cy(n) + 36, 19, 18)) {
+                          mc.displayGuiScreen(new SettingsGui(manager, m));
+                      } else {
+                          manager.toggle(m);
+                          Theme.sound(1);
                       }
                       return;
                   }
-                  if (button != 0) return;
-                  for (int i = 0; i < CATS.length; i++) {
-                      if (UI.over(mx, my, left + 4, top + 26 + i * 16, 62, 15)) { cat = i; page = 0; filter(); return; }
-                  }
-                  if (UI.over(mx, my, left + 4, top + h - 40, 62, 15)) { onlyOn = !onlyOn; page = 0; filter(); return; }
-                  if (UI.over(mx, my, left + 4, top + h - 22, 62, 15)) { mc.displayGuiScreen(new HudEditorGui(manager)); return; }
-                  if (UI.over(mx, my, left + w - 90, top + h - 15, 20, 12) && page > 0) page--;
-                  if (UI.over(mx, my, left + w - 30, top + h - 15, 20, 12) && page < pages() - 1) page++;
-                  for (int n = 0; n < cols * rows && page * cols * rows + n < shown.size(); n++) {
-                      Module m = manager.find(shown.get(page * cols * rows + n).name);
-                      if (m == null || !UI.over(mx, my, cx(n), cy(n), 76, 76)) continue;
-                      // esquerdo: liga/desliga; botao Config continua para telas de toque
-                      if (UI.over(mx, my, cx(n) + 40, cy(n) + 55, 32, 18)) mc.displayGuiScreen(new SettingsGui(manager, m));
-                      else manager.toggle(m);
-                      return;
-                  }
+              }
+
+              @Override
+              protected void mouseClickMove(int mx, int my, int button, long time) {
+                  if (!pressing) return;
+                  if (Math.abs(my - pressY) > 5) moved = true;
+                  if (moved) target = scroll = Math.max(0, Math.min(maxScroll(), target + last - my));
+                  last = my;
+              }
+
+              @Override
+              protected void mouseReleased(int mx, int my, int state) {
+                  if (pressing && !moved) click(pressX, pressY, false);
+                  pressing = false;
               }
 
               @Override
               public void handleMouseInput() throws IOException {
                   super.handleMouseInput();
                   int wheel = Mouse.getEventDWheel();
-                  if (wheel != 0) page = Math.max(0, Math.min(pages() - 1, page + (wheel < 0 ? 1 : -1)));
+                  if (wheel != 0) target = Math.max(0, Math.min(maxScroll(), target + (wheel < 0 ? 57 : -57)));
               }
 
               @Override
               protected void keyTyped(char c, int key) throws IOException {
-                  if (search.textboxKeyTyped(c, key)) { page = 0; filter(); }
-                  else super.keyTyped(c, key);
+                  if (search.textboxKeyTyped(c, key)) {
+                      target = scroll = 0;
+                      filter();
+                  } else {
+                      super.keyTyped(c, key);
+                  }
               }
 
               @Override
@@ -1779,6 +1937,403 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Mods6.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.item.ItemStack;
+          import net.minecraftforge.client.event.RenderPlayerEvent;
+          import net.minecraftforge.fml.common.eventhandler.EventPriority;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          public final class Mods6 {
+              /** Zera o efeito so enquanto o quadro e desenhado. */
+              public static class NoHurtCam extends Module {
+                  private int saved = -1;
+                  public NoHurtCam() { super("No Hurt Cam", Category.PVP); }
+                  @SubscribeEvent
+                  public void onRender(TickEvent.RenderTickEvent e) {
+                      Minecraft mc = Minecraft.getMinecraft();
+                      if (mc.thePlayer == null) return;
+                      if (e.phase == TickEvent.Phase.START) {
+                          saved = mc.thePlayer.hurtTime;
+                          mc.thePlayer.hurtTime = 0;
+                      } else if (saved >= 0) {
+                          mc.thePlayer.hurtTime = saved;
+                          saved = -1;
+                      }
+                  }
+              }
+
+              /** value = soma das pecas (1 botas, 2 calcas, 4 peitoral, 8 capacete); background = outros jogadores. */
+              public static class HideArmor extends Module {
+                  private final ItemStack[] kept = new ItemStack[4];
+                  private boolean hidden;
+                  public HideArmor() { super("Hide Armor", Category.VISUAL); value = 15; }
+
+                  @SubscribeEvent(priority = EventPriority.LOWEST)
+                  public void onPre(RenderPlayerEvent.Pre e) {
+                      if (!background && e.entityPlayer != Minecraft.getMinecraft().thePlayer) return;
+                      for (int i = 0; i < 4; i++) {
+                          kept[i] = e.entityPlayer.inventory.armorInventory[i];
+                          if (((int) value & (1 << i)) != 0) e.entityPlayer.inventory.armorInventory[i] = null;
+                      }
+                      hidden = true;
+                  }
+
+                  @SubscribeEvent(priority = EventPriority.HIGHEST)
+                  public void onPost(RenderPlayerEvent.Post e) {
+                      if (!hidden) return;
+                      for (int i = 0; i < 4; i++) e.entityPlayer.inventory.armorInventory[i] = kept[i];
+                      hidden = false;
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Mods7.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.init.Items;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.util.BlockPos;
+
+          public final class Mods7 {
+              private static Minecraft mc() {
+                  return Minecraft.getMinecraft();
+              }
+
+              public static class Online extends Module {
+                  public Online() { super("Jogadores Online", Category.SOCIAL); }
+                  @Override public String text() {
+                      return mc().getNetHandler() == null ? null : "Online: " + mc().getNetHandler().getPlayerInfoMap().size();
+                  }
+              }
+
+              public static class Speed extends Module {
+                  public Speed() { super("Velocidade", Category.HUD); }
+                  @Override public String text() {
+                      double dx = mc().thePlayer.posX - mc().thePlayer.lastTickPosX;
+                      double dz = mc().thePlayer.posZ - mc().thePlayer.lastTickPosZ;
+                      return "Velocidade: " + Math.round(Math.sqrt(dx * dx + dz * dz) * 200) / 10.0 + " b/s";
+                  }
+              }
+
+              public static class Arrows extends Module {
+                  public Arrows() { super("Contador de Flechas", Category.PVP); }
+                  @Override public String text() {
+                      int total = 0;
+                      for (ItemStack s : mc().thePlayer.inventory.mainInventory) {
+                          if (s != null && s.getItem() == Items.arrow) total += s.stackSize;
+                      }
+                      return "Flechas: " + total;
+                  }
+              }
+
+              public static class Light extends Module {
+                  public Light() { super("Nivel de Luz", Category.MUNDO); }
+                  @Override public String text() {
+                      return "Luz: " + mc().theWorld.getLight(new BlockPos(mc().thePlayer));
+                  }
+              }
+
+              public static class Biome extends Module {
+                  public Biome() { super("Bioma", Category.MUNDO); }
+                  @Override public String text() {
+                      return "Bioma: " + mc().theWorld.getBiomeGenForCoords(new BlockPos(mc().thePlayer)).biomeName;
+                  }
+              }
+
+              public static class Days extends Module {
+                  public Days() { super("Contador de Dias", Category.MUNDO); }
+                  @Override public String text() {
+                      return "Dia " + (mc().theWorld.getTotalWorldTime() / 24000L + 1);
+                  }
+              }
+
+              public static class Durability extends Module {
+                  public Durability() { super("Alerta de Quebra", Category.ITENS); color = 3; }
+                  private boolean low(ItemStack s) {
+                      return s != null && s.isItemStackDamageable() && s.getMaxDamage() - s.getItemDamage() <= s.getMaxDamage() / 10;
+                  }
+                  @Override public String text() {
+                      if (low(mc().thePlayer.getHeldItem())) return "ITEM QUASE QUEBRANDO";
+                      for (ItemStack s : mc().thePlayer.inventory.armorInventory) {
+                          if (low(s)) return "ARMADURA QUASE QUEBRANDO";
+                      }
+                      return null;
+                  }
+              }
+
+              public static class Health extends Module {
+                  public Health() { super("Alerta de Vida", Category.PVP); color = 4; }
+                  @Override public String text() {
+                      float hp = mc().thePlayer.getHealth();
+                      return hp > 0 && hp <= 6 ? "VIDA BAIXA" : null;
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Mods8.java <<'FIM'
+          package com.client.pvp;
+
+          import java.util.Map;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.Gui;
+          import net.minecraft.client.gui.ScaledResolution;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+          import net.minecraft.client.renderer.entity.Render;
+          import net.minecraft.client.renderer.entity.RenderManager;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraft.client.renderer.texture.SimpleTexture;
+          import net.minecraft.client.renderer.texture.TextureMap;
+          import net.minecraft.entity.Entity;
+          import net.minecraft.entity.EntityLivingBase;
+          import net.minecraft.entity.item.EntityItem;
+          import net.minecraft.entity.player.EntityPlayer;
+          import net.minecraft.init.Items;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.util.ResourceLocation;
+          import net.minecraftforge.client.event.RenderGameOverlayEvent;
+          import net.minecraftforge.client.event.RenderLivingEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+          import org.lwjgl.opengl.Display;
+
+          public final class Mods8 {
+              private static Minecraft mc() {
+                  return Minecraft.getMinecraft();
+              }
+
+              /** Troca a textura do brilho por uma transparente; desligar recarrega a original. */
+              public static class Glint extends Module {
+                  private final ResourceLocation glint = new ResourceLocation("textures/misc/enchanted_item_glint.png");
+                  private DynamicTexture blank;
+                  private int ticks;
+                  public Glint() { super("EnchantGlint", Category.VISUAL); }
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) {
+                      if (e.phase != TickEvent.Phase.END || ++ticks % 40 != 0) return;
+                      if (blank == null) blank = new DynamicTexture(1, 1);
+                      if (mc().getTextureManager().getTexture(glint) != blank) mc().getTextureManager().loadTexture(glint, blank);
+                  }
+                  @Override protected void onDisable() {
+                      if (blank != null) mc().getTextureManager().loadTexture(glint, new SimpleTexture(glint));
+                      blank = null;
+                  }
+              }
+
+              /** Itens no chao ficam deitados. */
+              public static class ItemPhysic extends Module {
+                  private Render<? extends Entity> original;
+                  public ItemPhysic() { super("ItemPhysic", Category.VISUAL); }
+
+                  private Map<Class<? extends Entity>, Render<? extends Entity>> renders() {
+                      return ReflectionHelper.getPrivateValue(RenderManager.class, mc().getRenderManager(),
+                              "entityRenderMap", "field_78729_o");
+                  }
+
+                  @Override protected void onEnable() {
+                      try {
+                          original = renders().get(EntityItem.class);
+                          renders().put(EntityItem.class, new Flat(mc().getRenderManager()));
+                      } catch (Exception e) {
+                          System.out.println("[Bedlay] ItemPhysic indisponivel: " + e);
+                      }
+                  }
+
+                  @Override protected void onDisable() {
+                      if (original != null) renders().put(EntityItem.class, original);
+                      original = null;
+                  }
+              }
+
+              private static final class Flat extends Render<EntityItem> {
+                  Flat(RenderManager manager) { super(manager); }
+
+                  @Override
+                  public void doRender(EntityItem item, double x, double y, double z, float yaw, float partial) {
+                      ItemStack stack = item.getEntityItem();
+                      if (stack == null || stack.getItem() == null) return;
+                      bindTexture(TextureMap.locationBlocksTexture);
+                      boolean block = mc().getRenderItem().shouldRenderItemIn3D(stack);
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate((float) x, (float) y + (block ? 0.12F : 0.02F), (float) z);
+                      GlStateManager.rotate(item.getEntityId() * 47 % 360, 0, 1, 0);
+                      if (!block) GlStateManager.rotate(90, 1, 0, 0);
+                      GlStateManager.enableBlend();
+                      mc().getRenderItem().renderItem(stack, ItemCameraTransforms.TransformType.GROUND);
+                      GlStateManager.disableBlend();
+                      GlStateManager.popMatrix();
+                  }
+
+                  @Override
+                  protected ResourceLocation getEntityTexture(EntityItem item) {
+                      return TextureMap.locationBlocksTexture;
+                  }
+              }
+
+              /** Moldura colorida nas pocoes da barra de atalhos. */
+              public static class Shinypots extends Module {
+                  public Shinypots() { super("Shinypots", Category.VISUAL); }
+                  @SubscribeEvent
+                  public void onHotbar(RenderGameOverlayEvent.Post e) {
+                      if (e.type != RenderGameOverlayEvent.ElementType.HOTBAR || mc().thePlayer == null) return;
+                      ScaledResolution r = e.resolution;
+                      for (int i = 0; i < 9; i++) {
+                          ItemStack s = mc().thePlayer.inventory.mainInventory[i];
+                          if (s == null || s.getItem() != Items.potionitem) continue;
+                          int c = 0xFF000000 | Items.potionitem.getColorFromItemStack(s, 0);
+                          int x = r.getScaledWidth() / 2 - 90 + i * 20, y = r.getScaledHeight() - 21;
+                          Gui.drawRect(x, y, x + 20, y + 1, c);
+                          Gui.drawRect(x, y + 19, x + 20, y + 21, c);
+                          Gui.drawRect(x, y, x + 1, y + 20, c);
+                          Gui.drawRect(x + 19, y, x + 20, y + 20, c);
+                      }
+                      GlStateManager.color(1, 1, 1, 1);
+                  }
+              }
+
+              public static class NoShadows extends Module {
+                  public NoShadows() { super("Sem Sombras", Category.FPS); }
+                  @SubscribeEvent
+                  public void onRender(TickEvent.RenderTickEvent e) {
+                      if (e.phase == TickEvent.Phase.START && mc().getRenderManager() != null) {
+                          mc().getRenderManager().setRenderShadow(false);
+                      }
+                  }
+                  @Override protected void onDisable() { mc().getRenderManager().setRenderShadow(true); }
+              }
+
+              /** Nao desenha mobs atras de paredes (jogadores sempre aparecem). */
+              public static class Culling extends Module {
+                  private final java.util.WeakHashMap<Entity, Boolean> hidden = new java.util.WeakHashMap<Entity, Boolean>();
+                  private int ticks;
+                  public Culling() { super("Entity Culling", Category.FPS); }
+
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) {
+                      if (e.phase != TickEvent.Phase.END || mc().theWorld == null || ++ticks % 10 != 0) return;
+                      hidden.clear();
+                      for (Entity en : mc().theWorld.loadedEntityList) {
+                          if (en instanceof EntityLivingBase && !(en instanceof EntityPlayer) && !en.isInvisible()
+                                  && mc().thePlayer.getDistanceSqToEntity(en) > 144 && !mc().thePlayer.canEntityBeSeen(en)) {
+                              hidden.put(en, true);
+                          }
+                      }
+                  }
+
+                  @SubscribeEvent
+                  public void onRender(RenderLivingEvent.Pre e) {
+                      if (hidden.containsKey(e.entity)) e.setCanceled(true);
+                  }
+
+                  @Override protected void onDisable() { hidden.clear(); }
+              }
+
+              public static class Background extends Module {
+                  public Background() { super("FPS em Segundo Plano", Category.FPS); }
+                  @SubscribeEvent
+                  public void onRender(TickEvent.RenderTickEvent e) {
+                      if (e.phase != TickEvent.Phase.END || Display.isActive()) return;
+                      try {
+                          Thread.sleep(80L);
+                      } catch (InterruptedException ignored) {
+                          Thread.currentThread().interrupt();
+                      }
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Mods9.java <<'FIM'
+          package com.client.pvp;
+
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.init.Items;
+          import net.minecraft.item.Item;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.util.MathHelper;
+
+          public final class Mods9 {
+              private static Minecraft mc() {
+                  return Minecraft.getMinecraft();
+              }
+
+              private static int count(Item item) {
+                  int total = 0;
+                  for (ItemStack s : mc().thePlayer.inventory.mainInventory) {
+                      if (s != null && s.getItem() == item) total += s.stackSize;
+                  }
+                  return total;
+              }
+
+              public static class Counter extends Module {
+                  private final String label;
+                  private final Item item;
+                  public Counter(String name, String label, Item item) {
+                      super(name, Category.PVP);
+                      this.label = label;
+                      this.item = item;
+                  }
+                  @Override public String text() { return label + ": " + count(item); }
+              }
+
+              public static class Health extends Module {
+                  public Health() { super("Vida em Numeros", Category.HUD); }
+                  @Override public String text() { return "Vida: " + Math.round(mc().thePlayer.getHealth() * 10) / 10.0; }
+              }
+
+              public static class Food extends Module {
+                  public Food() { super("Fome e Saturacao", Category.HUD); }
+                  @Override public String text() {
+                      return "Fome: " + mc().thePlayer.getFoodStats().getFoodLevel()
+                              + " | Sat: " + Math.round(mc().thePlayer.getFoodStats().getSaturationLevel());
+                  }
+              }
+
+              public static class Xp extends Module {
+                  public Xp() { super("Nivel de XP", Category.HUD); }
+                  @Override public String text() {
+                      return "XP: " + mc().thePlayer.experienceLevel + " (" + (int) (mc().thePlayer.experience * 100) + "%)";
+                  }
+              }
+
+              public static class Slots extends Module {
+                  public Slots() { super("Slots Livres", Category.ITENS); }
+                  @Override public String text() {
+                      int free = 0;
+                      for (ItemStack s : mc().thePlayer.inventory.mainInventory) if (s == null) free++;
+                      return "Slots livres: " + free;
+                  }
+              }
+
+              public static class Today extends Module {
+                  public Today() { super("Data", Category.HUD); }
+                  @Override public String text() { return new SimpleDateFormat("dd/MM/yyyy").format(new Date()); }
+              }
+
+              public static class Angle extends Module {
+                  public Angle() { super("Angulo", Category.HUD); }
+                  @Override public String text() {
+                      return "Yaw: " + Math.round(MathHelper.wrapAngleTo180_float(mc().thePlayer.rotationYaw))
+                              + " | Pitch: " + Math.round(mc().thePlayer.rotationPitch);
+                  }
+              }
+
+              public static class Resources extends Module {
+                  public Resources() { super("Recursos BedWars", Category.PVP); }
+                  @Override public String text() {
+                      return "Ferro " + count(Items.iron_ingot) + " | Ouro " + count(Items.gold_ingot)
+                              + " | Diamante " + count(Items.diamond) + " | Esmeralda " + count(Items.emerald);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Module.java <<'FIM'
           package com.client.pvp;
 
@@ -1870,6 +2425,7 @@ jobs:
           import java.util.ArrayList;
           import java.util.List;
           import net.minecraft.client.Minecraft;
+          import net.minecraftforge.client.event.GuiScreenEvent;
           import net.minecraftforge.fml.common.gameevent.TickEvent;
           import net.minecraftforge.client.event.RenderGameOverlayEvent;
           import net.minecraftforge.common.config.Configuration;
@@ -1887,6 +2443,7 @@ jobs:
                   config = new Configuration(file);
                   config.load();
                   vanilla = new VanillaHud(config);
+                  Theme.load(config);
               }
 
               public void register(Module module, boolean enabledByDefault) {
@@ -1898,6 +2455,7 @@ jobs:
                   module.color = Math.abs(config.get(module.name, "color", module.color).getInt()) % Module.COLORS.length;
                   module.scale = (float) config.get(module.name, "scale", 1.0).getDouble();
                   module.background = config.get(module.name, "background", false).getBoolean();
+                  if (module instanceof Camera && module.key == Keyboard.KEY_V) module.key = 0;
                   module.setEnabled(config.get(module.name, "enabled", enabledByDefault).getBoolean());
                   config.save();
               }
@@ -1909,7 +2467,7 @@ jobs:
               }
 
               private int ticks;
-              public final float[] frames = new float[136];
+              public final float[] frames = new float[1000];
               public int frame;
               private long lastFrame;
               private boolean particlesReady;
@@ -1966,11 +2524,124 @@ jobs:
               }
 
               @SubscribeEvent
+              public void onClick(GuiScreenEvent.MouseInputEvent.Pre event) {
+                  if (event.gui.getClass().getName().startsWith("com.client.pvp")
+                          && org.lwjgl.input.Mouse.getEventButtonState()) Theme.sound(0);
+              }
+
+              @SubscribeEvent
               public void onKey(InputEvent.KeyInputEvent event) {
                   if (!Keyboard.getEventKeyState() || Minecraft.getMinecraft().currentScreen != null) return;
                   for (Module module : modules) {
                       if (module.key != 0 && module.key == Keyboard.getEventKey()) toggle(module);
                   }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/MonitorGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import java.lang.management.GarbageCollectorMXBean;
+          import java.lang.management.ManagementFactory;
+          import java.util.Arrays;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiScreen;
+
+          /** Numeros medidos neste aparelho; o que nao da para medir e indicado. */
+          public class MonitorGui extends GuiScreen {
+              private final GuiScreen parent;
+              private final ModuleManager manager;
+              private final float[] sorted;
+              private float avg, low;
+              private String gc = "...";
+              private int ticks;
+
+              public MonitorGui(GuiScreen parent, ModuleManager manager) {
+                  this.parent = parent;
+                  this.manager = manager;
+                  sorted = new float[manager.frames.length];
+              }
+
+              @Override
+              public void updateScreen() {
+                  if (ticks++ % 10 != 0) return;
+                  System.arraycopy(manager.frames, 0, sorted, 0, sorted.length);
+                  Arrays.sort(sorted);
+                  float sum = 0, worst = 0;
+                  int count = 0;
+                  for (float f : sorted) if (f > 0) { sum += f; count++; }
+                  int one = Math.max(1, count / 100);
+                  for (int i = sorted.length - one; i < sorted.length; i++) worst += sorted[i];
+                  avg = sum > 0 ? count * 1000F / sum : 0;
+                  low = worst > 0 ? one * 1000F / worst : 0;
+                  try {
+                      long times = 0, ms = 0;
+                      for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) {
+                          times += Math.max(0, b.getCollectionCount());
+                          ms += Math.max(0, b.getCollectionTime());
+                      }
+                      gc = times + " coletas, " + ms + " ms";
+                  } catch (Throwable t) {
+                      gc = "indisponivel";
+                  }
+              }
+
+              private void card(int x, int y, String title, String value) {
+                  UI.round(x, y, 94, 30, UI.CARD);
+                  drawRect(x, y + 3, x + 2, y + 27, UI.ACCENT);
+                  UI.text(title, x + 7, y + 5, 0.6F, UI.MUTED);
+                  UI.text(value, x + 7, y + 16, 1F, UI.WHITE);
+              }
+
+              private void graph(int x, int y, boolean fps) {
+                  UI.round(x, y, 290, 42, 0xFF080D13);
+                  drawRect(x + 4, y + 21, x + 286, y + 22, 0x30FFFFFF);
+                  int n = manager.frames.length;
+                  for (int i = 0; i < 282; i++) {
+                      float ms = manager.frames[(manager.frame + n - 282 + i) % n];
+                      if (ms <= 0) continue;
+                      int h = (int) Math.min(36, fps ? 1000F / ms * 0.3F : ms * 0.75F);
+                      drawRect(x + 4 + i, y + 39 - h, x + 5 + i, y + 39, ms > 33 ? 0xFFFF5555 : UI.ACCENT);
+                  }
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  drawRect(0, 0, width, height, 0xE0050A10);
+                  Background.particles(width, height);
+                  int x = width / 2 - 155, y = height / 2 - 117;
+                  UI.panel(x, y, 310, 234);
+                  UI.text("BEDLAY PERFORMANCE MONITOR", x + 10, y + 7, 0.9F, UI.ACCENT);
+                  card(x + 10, y + 19, "FPS ATUAL", String.valueOf(Minecraft.getDebugFPS()));
+                  card(x + 108, y + 19, "FPS MEDIO", String.valueOf(Math.round(avg)));
+                  card(x + 206, y + 19, "1% LOW", String.valueOf(Math.round(low)));
+                  UI.text("Historico de FPS", x + 10, y + 53, 0.6F, UI.MUTED);
+                  graph(x + 10, y + 61, true);
+                  UI.text("Frame time (vermelho: acima de 33 ms)", x + 10, y + 107, 0.6F, UI.MUTED);
+                  graph(x + 10, y + 115, false);
+                  Runtime r = Runtime.getRuntime();
+                  long used = (r.totalMemory() - r.freeMemory()) / 1048576, max = r.maxMemory() / 1048576;
+                  UI.text("Memoria: " + used + " / " + max + " MB", x + 10, y + 162, 0.65F, UI.WHITE);
+                  UI.round(x + 130, y + 162, 170, 6, 0xFF080D13);
+                  UI.round(x + 130, y + 162, (int) Math.max(4, 170 * used / Math.max(1, max)), 6, UI.ACCENT);
+                  UI.text("Coletor de lixo: " + gc, x + 10, y + 173, 0.65F, UI.WHITE);
+                  UI.text("Entidades: " + (mc.theWorld == null ? "fora de um mundo" : mc.theWorld.loadedEntityList.size()),
+                          x + 10, y + 184, 0.65F, UI.WHITE);
+                  UI.text("Particulas: " + (mc.theWorld == null ? "-" : mc.effectRenderer.getStatistics()),
+                          x + 160, y + 184, 0.65F, UI.WHITE);
+                  UI.text("Uso de CPU: indisponivel com precisao no Android", x + 10, y + 195, 0.65F, UI.MUTED);
+                  UI.button("Voltar", x + 105, y + 209, 100, 18, mx, my);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  if (UI.over(mx, my, width / 2 - 50, height / 2 - 117 + 209, 100, 18)) mc.displayGuiScreen(parent);
+              }
+
+              @Override
+              public boolean doesGuiPauseGame() {
+                  return false;
               }
           }
           FIM
@@ -1982,7 +2653,7 @@ jobs:
           import net.minecraft.client.gui.GuiScreen;
 
           public class PerformanceGui extends GuiScreen {
-              private static final String[] PRESETS = {"FPS MAX", "BALANCED", "DEFAULT"};
+              private static final String[] PRESETS = {"FPS MAX", "PVP", "BALANCED", "DEFAULT"};
               private final GuiScreen parent;
               private final ModuleManager manager;
               private int x, y;
@@ -2016,8 +2687,8 @@ jobs:
               public void drawScreen(int mx, int my, float t) {
                   drawGradientRect(0, 0, width, height, 0xF0060C14, 0xF00A2436);
                   UI.panel(x, y, 300, 224);
-                  Icons.draw("FPS", x + 10, y + 8, 18, 0x19C3F5);
-                  UI.text("BADLAYON FPS OPTIMIZER", x + 34, y + 13, 0.9F, UI.WHITE);
+                  Icons.draw("FPS", x + 10, y + 8, 18, Theme.accent);
+                  UI.text("BEDLAY FPS OPTIMIZER", x + 34, y + 13, 0.9F, UI.WHITE);
                   Runtime r = Runtime.getRuntime();
                   long used = (r.totalMemory() - r.freeMemory()) / 1048576;
                   bar("FPS: " + Minecraft.getDebugFPS(), x + 10, y + 34, Minecraft.getDebugFPS() / 120F);
@@ -2025,15 +2696,16 @@ jobs:
                   UI.text("Tempo por quadro (menor e melhor)", x + 10, y + 56, 0.6F, UI.MUTED);
                   UI.round(x + 10, y + 64, 280, 34, 0xFF0A1017);
                   for (int i = 0; i < 136; i++) {
-                      float ms = manager.frames[(manager.frame + i) % 136];
+                      float ms = manager.frames[(manager.frame + manager.frames.length - 136 + i) % manager.frames.length];
                       int h = (int) Math.min(30, ms * 0.6F);
                       drawRect(x + 14 + i * 2, y + 96 - h, x + 15 + i * 2, y + 96, ms > 33 ? 0xFFFF5555 : UI.ACCENT);
                   }
-                  for (int i = 0; i < 3; i++) UI.button(PRESETS[i], x + 10 + i * 94, y + 104, 92, 20, mx, my);
+                  for (int i = 0; i < 4; i++) UI.button(PRESETS[i], x + 10 + i * 71, y + 104, 68, 20, mx, my);
                   String[] rows = rows();
                   for (int i = 0; i < 4; i++) UI.button(rows[i], x + 10 + (i % 2) * 141, y + 132 + (i / 2) * 24, 139, 20, mx, my);
-                  UI.button("Ajustar cada opcao", x + 10, y + 190, 139, 22, mx, my);
-                  UI.button("Voltar", x + 151, y + 190, 139, 22, mx, my);
+                  UI.button("Cada opcao", x + 10, y + 190, 92, 22, mx, my);
+                  UI.button("Monitor", x + 104, y + 190, 92, 22, mx, my);
+                  UI.button("Voltar", x + 198, y + 190, 92, 22, mx, my);
               }
 
               private void set(String name, boolean value) {
@@ -2045,20 +2717,23 @@ jobs:
                   for (String n : Fps.NAMES) set(n, false);
                   set(Fps.EXTRA, i == 0);
                   if (i == 0) for (String n : Fps.NAMES) set(n, true);
-                  if (i == 1) {
+                  String[] pvp = {"Part. Blocos", "Part. Fumaca e Fogo", "Part. Explosoes", "Itens Proximos",
+                          "Sem Fogo na Tela", "Limite de Particulas", "Sem Sombras", "Orbs Proximos"};
+                  if (i == 1) for (String n : pvp) set(n, true);
+                  if (i == 2) {
                       set("Part. Blocos", true);
                       set("Part. Fumaca e Fogo", true);
                       set("Itens Proximos", true);
                   }
-                  mc.gameSettings.fancyGraphics = i == 2;
-                  mc.gameSettings.clouds = i == 0 ? 0 : i == 1 ? 1 : 2;
+                  mc.gameSettings.fancyGraphics = i == 3;
+                  mc.gameSettings.clouds = i <= 1 ? 0 : i == 2 ? 1 : 2;
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
                   if (button != 0) return;
-                  for (int i = 0; i < 3; i++) {
-                      if (UI.over(mx, my, x + 10 + i * 94, y + 104, 92, 20)) {
+                  for (int i = 0; i < 4; i++) {
+                      if (UI.over(mx, my, x + 10 + i * 71, y + 104, 68, 20)) {
                           preset(i);
                           apply(true);
                       }
@@ -2074,13 +2749,92 @@ jobs:
                       if (i == 3) mc.gameSettings.enableVsync = !mc.gameSettings.enableVsync;
                       apply(i == 0);
                   }
-                  if (UI.over(mx, my, x + 10, y + 190, 139, 22)) mc.displayGuiScreen(new MenuGui(manager));
-                  if (UI.over(mx, my, x + 151, y + 190, 139, 22)) mc.displayGuiScreen(parent);
+                  if (UI.over(mx, my, x + 10, y + 190, 92, 22)) mc.displayGuiScreen(new MenuGui(manager, 3));
+                  if (UI.over(mx, my, x + 104, y + 190, 92, 22)) mc.displayGuiScreen(new MonitorGui(this, manager));
+                  if (UI.over(mx, my, x + 198, y + 190, 92, 22)) mc.displayGuiScreen(parent);
               }
 
               private void apply(boolean reload) {
                   mc.gameSettings.saveOptions();
                   if (reload && mc.theWorld != null) mc.renderGlobal.loadRenderers();
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/ProfilesGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import net.minecraft.client.gui.GuiScreen;
+
+          /** Salva e carrega quais mods estao ligados e onde ficam na tela. */
+          public class ProfilesGui extends GuiScreen {
+              private static final String[] NAMES = {"PvP", "Survival", "Custom"};
+              private final ModuleManager manager;
+              private final GuiScreen parent;
+              private String message = "";
+
+              public ProfilesGui(ModuleManager manager, GuiScreen parent) {
+                  this.manager = manager;
+                  this.parent = parent;
+              }
+
+              private void save(int p) {
+                  String c = "perfil " + NAMES[p];
+                  manager.config.get(c, "salvo", false).set(true);
+                  for (Module m : manager.modules) {
+                      manager.config.get(c, m.name, false).set(m.isEnabled());
+                      manager.config.get(c, m.name + " pos", "").set(m.hudX + "," + m.hudY);
+                  }
+                  manager.config.save();
+                  message = "Perfil " + NAMES[p] + " salvo";
+              }
+
+              private void load(int p) {
+                  String c = "perfil " + NAMES[p];
+                  if (!manager.config.get(c, "salvo", false).getBoolean()) {
+                      message = "Salve esse perfil primeiro";
+                      return;
+                  }
+                  for (Module m : manager.modules) {
+                      if (manager.config.get(c, m.name, false).getBoolean() != m.isEnabled()) manager.toggle(m);
+                      String[] pos = manager.config.get(c, m.name + " pos", "-1,-1").getString().split(",");
+                      if (pos.length == 2) {
+                          m.hudX = Integer.parseInt(pos[0]);
+                          m.hudY = Integer.parseInt(pos[1]);
+                          manager.save(m);
+                      }
+                  }
+                  message = "Perfil " + NAMES[p] + " carregado";
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  drawRect(0, 0, width, height, 0xB0000000);
+                  int x = width / 2 - 110, y = height / 2 - 65;
+                  UI.panel(x, y, 220, 130);
+                  UI.center("PROFILES", width / 2, y + 8, 1.2F, UI.ACCENT);
+                  for (int i = 0; i < 3; i++) {
+                      UI.text(NAMES[i], x + 12, y + 34 + i * 22, 0.9F, UI.WHITE);
+                      UI.button("Salvar", x + 80, y + 29 + i * 22, 60, 17, mx, my);
+                      UI.button("Carregar", x + 146, y + 29 + i * 22, 62, 17, mx, my);
+                  }
+                  UI.center(message, width / 2, y + 96, 0.7F, UI.MUTED);
+                  UI.button("Voltar", x + 60, y + 108, 100, 16, mx, my);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  int x = width / 2 - 110, y = height / 2 - 65;
+                  for (int i = 0; i < 3; i++) {
+                      if (UI.over(mx, my, x + 80, y + 29 + i * 22, 60, 17)) save(i);
+                      if (UI.over(mx, my, x + 146, y + 29 + i * 22, 62, 17)) load(i);
+                  }
+                  if (UI.over(mx, my, x + 60, y + 108, 100, 16)) mc.displayGuiScreen(parent);
+              }
+
+              @Override
+              public boolean doesGuiPauseGame() {
+                  return false;
               }
           }
           FIM
@@ -2218,7 +2972,7 @@ jobs:
               public void drawScreen(int mx, int my, float t) {
                   drawRect(0, 0, width, height, 0xA0000000);
                   UI.panel(x, y, 220, 200);
-                  Icons.draw(module.name, x + 10, y + 8, 22, 0x19C3F5);
+                  Icons.draw(module.name, x + 10, y + 8, 22, Theme.accent);
                   UI.text(module.name, x + 38, y + 10, 1F, UI.WHITE);
                   Icons.Info info = Icons.ALL.get(module.name);
                   if (info != null) UI.text(info.desc, x + 38, y + 22, 0.7F, UI.MUTED);
@@ -2275,6 +3029,24 @@ jobs:
                       UI.text("0% deixa so os textos. Mova em HUD > MC HUD.", x + 10, y + 156, 0.6F, UI.MUTED);
                   }
                   if (module instanceof ChatMod) UI.button("Abrir Chat Editor", x + 40, y + 100, 140, 22, mx, my);
+                  if (module instanceof Camera) {
+                      row("Segurar", 80);
+                      int hold = module.value < 1 ? Keyboard.KEY_V : (int) module.value;
+                      UI.button(drag == 9 ? "aperte..." : Keyboard.getKeyName(hold), x + 140, y + 78, 70, 15, mx, my);
+                      row("Sensib. " + Math.round(module.scale * 100) + "%", 100);
+                      slider(y + 102, (module.scale - 0.5F) / 1.5F);
+                      row("Inverter vertical", 120);
+                      UI.toggle(x + 188, y + 120, module.background);
+                  }
+                  if (module instanceof Mods6.HideArmor) {
+                      String[] parts = {"Botas", "Calcas", "Peitoral", "Capacete"};
+                      for (int i = 0; i < 4; i++) {
+                          row(parts[i], 80 + (3 - i) * 15);
+                          UI.toggle(x + 188, y + 80 + (3 - i) * 15, ((int) module.value & (1 << i)) != 0);
+                      }
+                      row("Outros jogadores tambem", 142);
+                      UI.toggle(x + 188, y + 142, module.background);
+                  }
                   UI.button("Restaurar padrao", x + 10, y + 176, 96, 16, mx, my);
                   UI.button("Voltar", x + 114, y + 176, 96, 16, mx, my);
               }
@@ -2337,13 +3109,26 @@ jobs:
                       mc.displayGuiScreen(new ChatEditorGui(manager, (ChatMod) module));
                       return;
                   }
+                  if (module instanceof Camera) {
+                      if (UI.over(mx, my, x + 140, y + 78, 70, 15)) drag = 9;
+                      if (UI.over(mx, my, x + 106, y + 98, 112, 14)) { sliding = true; slide(mx); }
+                      if (UI.over(mx, my, x + 180, y + 118, 34, 15)) module.background = !module.background;
+                  }
+                  if (module instanceof Mods6.HideArmor) {
+                      for (int i = 0; i < 4; i++) {
+                          if (UI.over(mx, my, x + 180, y + 78 + (3 - i) * 15, 34, 15)) module.value = (int) module.value ^ (1 << i);
+                      }
+                      if (UI.over(mx, my, x + 180, y + 140, 34, 15)) module.background = !module.background;
+                  }
                   if (module.isHud() && UI.over(mx, my, x + 180, y + 116, 34, 15)) module.background = !module.background;
                   if (UI.over(mx, my, x + 10, y + 176, 96, 16)) {
                       module.color = 0;
                       module.scale = 1F;
                       module.background = false;
                       if (module.name.equals("Scoreboard")) module.value = 35;
-                      module.key = module.name.equals("Perspective") ? Keyboard.KEY_V : 0;
+                      if (module instanceof Camera) module.value = Keyboard.KEY_V;
+                      if (module instanceof Mods6.HideArmor) module.value = 15;
+                      module.key = 0;
                       if (module.name.equals("Saturation")) module.value = 100;
                       if (module.name.equals("TimeChanger")) module.value = 720;
                       module.hudX = module.hudY = -1;
@@ -2355,18 +3140,24 @@ jobs:
               @Override
               protected void mouseClickMove(int mx, int my, int button, long time) {
                   if (sliding) slide(mx);
-                  if (drag != 0) dragValue(mx);
+                  if (drag != 0 && drag != 9) dragValue(mx);
               }
 
               @Override
               protected void mouseReleased(int mx, int my, int state) {
                   if (sliding || drag != 0) manager.save(module);
-                  drag = 0;
+                  if (drag != 9) drag = 0;
                   sliding = false;
               }
 
               @Override
               protected void keyTyped(char c, int key) throws IOException {
+                  if (drag == 9) {
+                      if (key != Keyboard.KEY_ESCAPE) module.value = key;
+                      drag = 0;
+                      manager.save(module);
+                      return;
+                  }
                   if (!waiting) { super.keyTyped(c, key); return; }
                   module.key = key == Keyboard.KEY_ESCAPE ? 0 : key;
                   waiting = false;
@@ -2379,61 +3170,335 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Theme.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.audio.ISound;
+          import net.minecraft.client.audio.PositionedSound;
+          import net.minecraft.util.ResourceLocation;
+          import net.minecraftforge.common.config.Configuration;
+
+          /** Cores, animacoes e sons da interface. */
+          public final class Theme {
+              public static final String[] NAMES = {"Bedlay", "Neon Blue", "Cyberpunk", "Purple", "Dark Tech", "Black&White"};
+              private static final int[][] PRESETS = {{0x19C3F5, 0x0B1420}, {0x2979FF, 0x050A24}, {0xFCEE0A, 0x1A0B2E},
+                      {0xB26CFF, 0x140A24}, {0x00FFA3, 0x07100E}, {0xE8E8E8, 0x101010}};
+              public static final String[] PACKS = {"Digital", "Suave", "Retro"};
+              private static final String[][] SOUNDS = {{"note.hat", "random.orb", "note.pling"},
+                      {"gui.button.press", "note.harp", "note.harp"}, {"random.click", "random.pop", "random.orb"}};
+
+              public static int accent = 0x19C3F5, back = 0x0B1420, alpha = 95, speed = 100, volume = 50, pack = 0;
+              public static boolean sounds = true, effects = true;
+              private static Configuration config;
+
+              public static void load(Configuration c) {
+                  config = c;
+                  accent = c.get("ui", "accent", accent).getInt();
+                  back = c.get("ui", "back", back).getInt();
+                  alpha = c.get("ui", "alpha", alpha).getInt();
+                  speed = c.get("ui", "speed", speed).getInt();
+                  volume = c.get("ui", "volume", volume).getInt();
+                  pack = Math.abs(c.get("ui", "pack", pack).getInt()) % PACKS.length;
+                  sounds = c.get("ui", "sounds", true).getBoolean();
+                  effects = c.get("ui", "effects", true).getBoolean();
+                  apply();
+              }
+
+              public static void save() {
+                  config.get("ui", "accent", 0).set(accent);
+                  config.get("ui", "back", 0).set(back);
+                  config.get("ui", "alpha", 0).set(alpha);
+                  config.get("ui", "speed", 0).set(speed);
+                  config.get("ui", "volume", 0).set(volume);
+                  config.get("ui", "pack", 0).set(pack);
+                  config.get("ui", "sounds", true).set(sounds);
+                  config.get("ui", "effects", true).set(effects);
+                  config.save();
+              }
+
+              public static void preset(int i) {
+                  accent = PRESETS[i][0];
+                  back = PRESETS[i][1];
+                  apply();
+              }
+
+              private static int lighter(int rgb, int add) {
+                  int r = Math.min(255, (rgb >> 16 & 255) + add), g = Math.min(255, (rgb >> 8 & 255) + add),
+                          b = Math.min(255, (rgb & 255) + add);
+                  return r << 16 | g << 8 | b;
+              }
+
+              public static void apply() {
+                  UI.ACCENT = 0xFF000000 | accent;
+                  UI.PANEL = (alpha * 255 / 100) << 24 | back;
+                  UI.CARD = 0xF0000000 | lighter(back, 14);
+                  UI.HOVER = 0xFF000000 | lighter(back, 30);
+              }
+
+              /** kind: 0 clique, 1 ligar/abrir, 2 salvar */
+              public static void sound(int kind) {
+                  if (!sounds || volume == 0) return;
+                  Minecraft.getMinecraft().getSoundHandler().playSound(
+                          new Beep(SOUNDS[pack][kind], volume / 100F, kind == 0 ? 1.6F : kind == 1 ? 1.2F : 0.9F));
+              }
+
+              private static final class Beep extends PositionedSound {
+                  Beep(String name, float vol, float tone) {
+                      super(new ResourceLocation(name));
+                      volume = vol;
+                      pitch = tone;
+                      repeat = false;
+                      attenuationType = ISound.AttenuationType.NONE;
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/ThemeGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import net.minecraft.client.gui.GuiScreen;
+
+          public class ThemeGui extends GuiScreen {
+              private static final String[] SLIDERS = {"Destaque R", "Destaque G", "Destaque B", "Fundo R", "Fundo G",
+                      "Fundo B", "Opacidade", "Animacao", "Volume"};
+              private final GuiScreen parent;
+              private int drag = -1, x, y;
+
+              public ThemeGui(GuiScreen parent) {
+                  this.parent = parent;
+              }
+
+              @Override
+              public void initGui() {
+                  x = width / 2 - 150;
+                  y = height / 2 - 115;
+              }
+
+              private float get(int i) {
+                  if (i < 3) return (Theme.accent >> (16 - 8 * i) & 255) / 255F;
+                  if (i < 6) return (Theme.back >> (16 - 8 * (i - 3)) & 255) / 255F;
+                  if (i == 6) return (Theme.alpha - 40) / 60F;
+                  if (i == 7) return (Theme.speed - 50) / 150F;
+                  return Theme.volume / 100F;
+              }
+
+              private void set(int mx) {
+                  float v = Math.max(0, Math.min(150, mx - x - 90)) / 150F;
+                  if (drag < 3) Theme.accent = color(Theme.accent, 16 - 8 * drag, v);
+                  else if (drag < 6) Theme.back = color(Theme.back, 16 - 8 * (drag - 3), v);
+                  else if (drag == 6) Theme.alpha = 40 + Math.round(v * 60);
+                  else if (drag == 7) Theme.speed = 50 + Math.round(v * 150);
+                  else Theme.volume = Math.round(v * 100);
+                  Theme.apply();
+              }
+
+              private int color(int rgb, int shift, float v) {
+                  return rgb & ~(255 << shift) | Math.round(v * 255) << shift;
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  drawRect(0, 0, width, height, 0xB0000000);
+                  Background.particles(width, height);
+                  UI.panel(x, y, 300, 232);
+                  UI.text("PERSONALIZAR INTERFACE", x + 10, y + 8, 0.9F, UI.ACCENT);
+                  for (int i = 0; i < 6; i++) UI.button(Theme.NAMES[i], x + 10 + i * 47, y + 22, 45, 16, mx, my);
+                  for (int i = 0; i < SLIDERS.length; i++) {
+                      int ry = y + 46 + i * 15;
+                      UI.text(SLIDERS[i], x + 10, ry, 0.7F, UI.WHITE);
+                      drawRect(x + 90, ry + 2, x + 240, ry + 5, 0xFF3A4655);
+                      drawRect(x + 90, ry + 2, x + 90 + (int) (get(i) * 150), ry + 5, UI.ACCENT);
+                      UI.round(x + 86 + (int) (get(i) * 150), ry - 2, 8, 11, UI.WHITE);
+                  }
+                  UI.text(String.format("#%06X", Theme.accent), x + 250, y + 61, 0.7F, UI.ACCENT);
+                  UI.text(String.format("#%06X", Theme.back), x + 250, y + 106, 0.7F, UI.WHITE);
+                  UI.button("Sons: " + (Theme.sounds ? "Sim" : "Nao"), x + 10, y + 186, 92, 18, mx, my);
+                  UI.button("Pacote: " + Theme.PACKS[Theme.pack], x + 104, y + 186, 92, 18, mx, my);
+                  UI.button("Efeitos: " + (Theme.effects ? "Sim" : "Nao"), x + 198, y + 186, 92, 18, mx, my);
+                  UI.button("Padrao", x + 10, y + 208, 138, 18, mx, my);
+                  UI.button("Salvar e voltar", x + 152, y + 208, 138, 18, mx, my);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  for (int i = 0; i < 6; i++) {
+                      if (UI.over(mx, my, x + 10 + i * 47, y + 22, 45, 16)) { Theme.preset(i); Theme.sound(1); }
+                  }
+                  for (int i = 0; i < SLIDERS.length; i++) {
+                      if (UI.over(mx, my, x + 84, y + 43 + i * 15, 164, 13)) { drag = i; set(mx); }
+                  }
+                  if (UI.over(mx, my, x + 10, y + 186, 92, 18)) { Theme.sounds = !Theme.sounds; }
+                  if (UI.over(mx, my, x + 104, y + 186, 92, 18)) { Theme.pack = (Theme.pack + 1) % 3; Theme.sound(1); }
+                  if (UI.over(mx, my, x + 198, y + 186, 92, 18)) Theme.effects = !Theme.effects;
+                  if (UI.over(mx, my, x + 10, y + 208, 138, 18)) {
+                      Theme.preset(0);
+                      Theme.alpha = 95;
+                      Theme.speed = 100;
+                      Theme.volume = 50;
+                      Theme.pack = 0;
+                      Theme.sounds = Theme.effects = true;
+                      Theme.apply();
+                  }
+                  if (UI.over(mx, my, x + 152, y + 208, 138, 18)) { Theme.sound(2); mc.displayGuiScreen(parent); }
+              }
+
+              @Override
+              protected void mouseClickMove(int mx, int my, int button, long time) {
+                  if (drag >= 0) set(mx);
+              }
+
+              @Override
+              protected void mouseReleased(int mx, int my, int state) {
+                  drag = -1;
+              }
+
+              @Override
+              public void onGuiClosed() {
+                  Theme.save();
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/TitleGui.java <<'FIM'
           package com.client.pvp;
 
           import java.io.IOException;
+          import java.lang.reflect.Method;
+          import net.minecraft.client.gui.GuiMainMenu;
           import net.minecraft.client.gui.GuiMultiplayer;
           import net.minecraft.client.gui.GuiOptions;
           import net.minecraft.client.gui.GuiScreen;
           import net.minecraft.client.gui.GuiSelectWorld;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
 
+          /** Tela inicial: logo central, botoes no centro, conta, perfil, versao e atalho. */
           public class TitleGui extends GuiScreen {
-              private static final String[][] ITEMS = {
-                  {"Singleplayer", "ToggleSprint"}, {"Multiplayer", "Server Address"}, {"Mods", "Keystrokes"},
-                  {"Performance", "FPS"}, {"Settings", "Protection"}, {"Quit Game", "Perspective"}};
+              private static final String[] LABELS = {"Singleplayer", "Multiplayer", "Bedlay Options", "Cosmetics",
+                      "Options", "Quit Game"};
+              private static final String[] ICONS = {"ToggleSprint", "Server Address", "Keystrokes", "Hide Armor",
+                      "Protection", "Perspective"};
               private final ModuleManager manager;
               private final long opened = System.currentTimeMillis();
+              private final float[] glow = new float[6];
+              private GuiMainMenu panorama;
+              private Method skybox;
+              private int menu; // 0 nenhum, 1 conta, 2 perfil
 
               public TitleGui(ModuleManager manager) {
                   this.manager = manager;
               }
 
-              private int bx(int i) { return width / 2 - 132 + (i % 2) * 136; }
-              private int by(int i) { return height / 2 - 12 + (i / 2) * 34; }
+              @Override
+              public void initGui() {
+                  try {
+                      panorama = new GuiMainMenu();
+                      panorama.setWorldAndResolution(mc, width, height);
+                      skybox = ReflectionHelper.findMethod(GuiMainMenu.class, panorama,
+                              new String[] {"renderSkybox", "func_73971_c"}, int.class, int.class, float.class);
+                  } catch (Exception e) {
+                      skybox = null;
+                  }
+              }
+
+              @Override
+              public void updateScreen() {
+                  if (panorama != null && Theme.effects) panorama.updateScreen();
+              }
+
+              private int bw(int i) { return i < 2 ? 160 : 78; }
+              private int bx(int i) { return width / 2 - 80 + (i < 2 || i % 2 == 0 ? 0 : 82); }
+              private int by(int i) {
+                  int top = height / 2 - 20;
+                  return i < 2 ? top + i * 22 : top + 44 + (i - 2) / 2 * 22;
+              }
+
+              private void background(int mx, int my, float t) {
+                  if (skybox != null) {
+                      try {
+                          GlStateManager.disableAlpha();
+                          skybox.invoke(panorama, mx, my, t);
+                          GlStateManager.enableAlpha();
+                          drawRect(0, 0, width, height, 0x70000000);
+                          return;
+                      } catch (Exception e) {
+                          skybox = null;
+                      }
+                  }
+                  drawGradientRect(0, 0, width, height, 0xFF000000 | Theme.back, 0xFF05070A);
+              }
+
+              private void box(int x, int y, int w, int h, float hover) {
+                  UI.round(x - 1, y - 1, w + 2, h + 2, (int) (50 + hover * 190) << 24 | (hover > 0.05F ? Theme.accent : 0xFFFFFF));
+                  UI.round(x, y, w, h, 0xC00A0F16);
+              }
 
               @Override
               public void drawScreen(int mx, int my, float t) {
-                  drawGradientRect(0, 0, width, height, 0xFF07101C, 0xFF0D3550);
+                  background(mx, my, t);
                   Background.particles(width, height);
-                  int cx = width / 2, top = height / 2 - 92;
-                  UI.round(cx - 20, top, 40, 40, UI.ACCENT);
-                  UI.center("B", cx + 1, top + 9, 3F, 0xFF07101C);
-                  UI.center("BADLAYON", cx, top + 46, 2.5F, UI.WHITE);
-                  UI.center("C L I E N T", cx, top + 68, 1.0F, UI.ACCENT);
-                  for (int i = 0; i < ITEMS.length; i++) {
-                      boolean hover = UI.over(mx, my, bx(i), by(i), 128, 28);
-                      int y = by(i) - (hover ? 1 : 0);
-                      UI.round(bx(i), y, 128, 28, hover ? UI.HOVER : 0xD0111A26);
-                      drawRect(bx(i) + 4, y + 26, bx(i) + (hover ? 124 : 24), y + 27, UI.ACCENT);
-                      Icons.draw(ITEMS[i][1], bx(i) + 8, y + 6, 16, hover ? 0x19C3F5 : 0xFFFFFF);
-                      UI.text(ITEMS[i][0], bx(i) + 32, y + 10, 1F, UI.WHITE);
+                  float in = Math.min(1F, (System.currentTimeMillis() - opened) * Theme.speed / 60000F);
+                  int cx = width / 2, logo = height / 2 - 92 - (int) ((1 - in) * 24);
+                  Icons.cat(cx - 20, logo, 40);
+                  UI.center("B E D L A Y", cx, logo + 43, 1.9F, UI.WHITE);
+                  int line = (int) (70 * in);
+                  drawRect(cx - line, logo + 61, cx + line, logo + 62, UI.ACCENT);
+                  for (int i = 0; i < 6; i++) {
+                      boolean hover = UI.over(mx, my, bx(i), by(i), bw(i), 18);
+                      glow[i] += ((hover ? 1 : 0) - glow[i]) * 0.2F;
+                      box(bx(i), by(i), bw(i), 18, glow[i]);
+                      drawRect(bx(i), by(i) + 3, bx(i) + 2, by(i) + 15, (int) (90 + glow[i] * 165) << 24 | Theme.accent);
+                      Icons.draw(ICONS[i], bx(i) + 6, by(i) + 4, 10, glow[i] > 0.5F ? Theme.accent : 0xFFFFFF);
+                      UI.center(LABELS[i], bx(i) + bw(i) / 2 + (i < 2 ? 0 : 5), by(i) + 6, i < 2 ? 0.9F : 0.7F, UI.WHITE);
                   }
-                  UI.round(6, 6, 110, 24, 0xC0111A26);
-                  Icons.draw("Name History", 10, 10, 16, 0x19C3F5);
-                  UI.text(mc.getSession().getUsername(), 30, 14, 1.0F, UI.WHITE);
-                  UI.text("Badlayon 1.1  |  1.8.9", 6, height - 10, 1.0F, UI.MUTED);
+                  box(5, 5, 96, 20, menu == 1 ? 1 : 0);
+                  UI.text("\u21c4  Mudar conta", 12, 11, 0.8F, UI.WHITE);
+                  box(width - 117, 5, 112, 20, menu == 2 ? 1 : 0);
+                  Icons.cat(width - 114, 7, 16);
+                  UI.text(mc.getSession().getUsername(), width - 94, 11, 0.75F, UI.WHITE);
+                  UI.round(width - 15, 13, 5, 5, 0xFF3DDC84);
+                  if (menu == 1) {
+                      box(5, 29, 150, 34, 0);
+                      UI.text("Trocar conta (fecha o jogo)", 11, 35, 0.7F, UI.ACCENT);
+                      UI.text("Contas sao adicionadas no launcher", 11, 50, 0.6F, UI.MUTED);
+                  }
+                  if (menu == 2) {
+                      box(width - 117, 29, 112, 34, 0);
+                      UI.text("Perfis de mods", width - 110, 35, 0.75F, UI.WHITE);
+                      UI.text("Temas e sons", width - 110, 50, 0.75F, UI.WHITE);
+                  }
+                  UI.text("BEDLAY CLIENT 1.8  |  Minecraft 1.8.9", 6, height - 10, 0.7F, UI.WHITE);
+                  boolean quick = UI.over(mx, my, width - 66, height - 50, 60, 36);
+                  box(width - 66, height - 50, 60, 36, quick ? 1 : 0);
+                  Icons.cat(width - 46, height - 47, 20);
+                  UI.center("Mods", width - 36, height - 24, 0.7F, UI.WHITE);
+                  UI.text("rtvzim10", width - 44, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  for (int i = 0; i < ITEMS.length; i++) {
-                      if (!UI.over(mx, my, bx(i), by(i), 128, 28)) continue;
+                  if (button != 0) return;
+                  if (menu == 1 && UI.over(mx, my, 5, 29, 150, 18)) { mc.shutdown(); return; }
+                  if (menu == 2 && UI.over(mx, my, width - 117, 29, 112, 16)) {
+                      mc.displayGuiScreen(new ProfilesGui(manager, this));
+                      return;
+                  }
+                  if (menu == 2 && UI.over(mx, my, width - 117, 46, 112, 17)) {
+                      mc.displayGuiScreen(new ThemeGui(this));
+                      return;
+                  }
+                  if (UI.over(mx, my, 5, 5, 96, 20)) { menu = menu == 1 ? 0 : 1; return; }
+                  if (UI.over(mx, my, width - 117, 5, 112, 20)) { menu = menu == 2 ? 0 : 2; return; }
+                  menu = 0;
+                  if (UI.over(mx, my, width - 66, height - 50, 60, 36)) mc.displayGuiScreen(new MenuGui(manager));
+                  for (int i = 0; i < 6; i++) {
+                      if (!UI.over(mx, my, bx(i), by(i), bw(i), 18)) continue;
                       if (i == 0) mc.displayGuiScreen(new GuiSelectWorld(this));
                       if (i == 1) mc.displayGuiScreen(new GuiMultiplayer(this));
                       if (i == 2) mc.displayGuiScreen(new MenuGui(manager));
-                      if (i == 3) mc.displayGuiScreen(new PerformanceGui(this, manager));
+                      if (i == 3) mc.displayGuiScreen(new MenuGui(manager, 6));
                       if (i == 4) mc.displayGuiScreen(new GuiOptions(this, mc.gameSettings));
                       if (i == 5) mc.shutdown();
                   }
@@ -2446,24 +3511,48 @@ jobs:
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.gui.Gui;
           import net.minecraft.client.renderer.GlStateManager;
+          import org.lwjgl.opengl.GL11;
 
           /** Estilo unico de todas as telas. */
           public final class UI {
-              public static final int ACCENT = 0xFF19C3F5, PANEL = 0xF2111820, CARD = 0xFF1A232E,
-                      HOVER = 0xFF243242, MUTED = 0xFF7F90A3, WHITE = 0xFFFFFFFF;
+              public static int ACCENT = 0xFF19C3F5, PANEL = 0xF2111820, CARD = 0xFF1A232E,
+                      HOVER = 0xFF243242;
+              public static final int MUTED = 0xFF7F90A3, WHITE = 0xFFFFFFFF;
 
+              /** Cantos curvos: botoes viram pilulas, paineis e cards usam raio 11. */
               public static void round(int x, int y, int w, int h, int c) {
-                  Gui.drawRect(x + 3, y, x + w - 3, y + 1, c);
-                  Gui.drawRect(x + 1, y + 1, x + w - 1, y + 3, c);
-                  Gui.drawRect(x, y + 3, x + w, y + h - 3, c);
-                  Gui.drawRect(x + 1, y + h - 3, x + w - 1, y + h - 1, c);
-                  Gui.drawRect(x + 3, y + h - 1, x + w - 3, y + h, c);
+                  float r = Math.min(3F, Math.min(h / 2F, w / 2F));
+                  GlStateManager.enableBlend();
+                  GlStateManager.disableTexture2D();
+                  GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+                  GlStateManager.color((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, (c >>> 24) / 255F);
+                  GL11.glBegin(GL11.GL_POLYGON);
+                  for (int i = 0; i < 4; i++) {
+                      float cx = i == 0 || i == 3 ? x + r : x + w - r;
+                      float cy = i < 2 ? y + h - r : y + r;
+                      for (int step = 0; step <= 8; step++) {
+                          double a = Math.toRadians(180 - i * 90 - step * 11.25);
+                          GL11.glVertex2d(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+                      }
+                  }
+                  GL11.glEnd();
+                  GlStateManager.enableTexture2D();
+                  GlStateManager.color(1, 1, 1, 1);
               }
 
               public static void panel(int x, int y, int w, int h) {
                   for (int i = 4; i > 0; i--) round(x - i, y - i + 2, w + i * 2, h + i * 2, 0x18000000);
-                  round(x - 1, y - 1, w + 2, h + 2, 0xFF1F3A4D);
+                  round(x - 1, y - 1, w + 2, h + 2, 0x90000000 | Theme.accent);
                   round(x, y, w, h, PANEL);
+                  for (int i = 0; i < w - 20; i += 2) {
+                      int a = (int) (200 * Math.sin(Math.PI * i / (w - 20.0)));
+                      net.minecraft.client.gui.Gui.drawRect(x + 10 + i, y, x + 12 + i, y + 1, a << 24 | Theme.accent);
+                  }
+                  int c = 0xC0000000 | Theme.accent;
+                  net.minecraft.client.gui.Gui.drawRect(x - 4, y - 4, x + 8, y - 3, c);
+                  net.minecraft.client.gui.Gui.drawRect(x - 4, y - 4, x - 3, y + 8, c);
+                  net.minecraft.client.gui.Gui.drawRect(x + w - 8, y + h + 3, x + w + 4, y + h + 4, c);
+                  net.minecraft.client.gui.Gui.drawRect(x + w + 3, y + h - 8, x + w + 4, y + h + 4, c);
               }
 
               public static boolean over(int mx, int my, int x, int y, int w, int h) {
@@ -2485,8 +3574,10 @@ jobs:
 
               public static void button(String s, int x, int y, int w, int h, int mx, int my) {
                   boolean hover = over(mx, my, x, y, w, h);
-                  round(x, y, w, h, hover ? ACCENT : CARD);
-                  center(s, x + w / 2, y + h / 2 - 3, 0.8F, hover ? 0xFF08131C : WHITE);
+                  round(x - 1, y - 1, w + 2, h + 2, hover ? ACCENT : 0x50FFFFFF);
+                  round(x, y, w, h, hover ? HOVER : CARD);
+                  net.minecraft.client.gui.Gui.drawRect(x + 3, y + h - 2, x + w - 3, y + h - 1, hover ? ACCENT : 0x40000000 | Theme.accent);
+                  center(s, x + w / 2, y + h / 2 - 3, 0.8F, WHITE);
               }
 
               public static void toggle(int x, int y, boolean on) {
@@ -2495,7 +3586,7 @@ jobs:
               }
 
               public static float fade(long opened) {
-                  return Math.min(1F, (System.currentTimeMillis() - opened) / 220F);
+                  return Math.min(1F, (System.currentTimeMillis() - opened) * Theme.speed / 22000F);
               }
 
               public static void curtain(int w, int h, long opened) {
@@ -2730,12 +3821,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Badlayon Client","version":"1.1","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Badlayon Client","version":"1.8","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 1.1/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 1.8/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
