@@ -18,6 +18,104 @@ jobs:
         run: |
           rm -rf src
           mkdir -p src/main/java/com/client/pvp src/main/resources
+          cat > src/main/java/com/client/pvp/AntiLag.java <<'FIM'
+          package com.client.pvp;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+          import net.minecraft.client.renderer.texture.TextureMap;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          public final class AntiLag {
+              /** Com FPS baixo reduz um passo por vez; com FPS bom devolve. */
+              public static class Auto extends Module {
+                  private final ModuleManager manager;
+                  private int ticks, bad, good, level, particles, distance;
+                  private boolean cosmeticParticles, animations;
+
+                  public Auto(ModuleManager manager) {
+                      super("Anti-Lag", Category.FPS);
+                      this.manager = manager;
+                  }
+
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) {
+                      Minecraft mc = Minecraft.getMinecraft();
+                      if (e.phase != TickEvent.Phase.END || mc.theWorld == null || mc.currentScreen != null) return;
+                      if (++ticks % 100 != 0) return; // a cada 5 segundos
+                      int fps = Minecraft.getDebugFPS();
+                      bad = fps < o("Agir abaixo de FPS") ? bad + 1 : 0;
+                      good = fps > o("Devolver acima de FPS") ? good + 1 : 0;
+                      if (bad >= 2 && level < 4) {
+                          change(level + 1);
+                          bad = 0;
+                      } else if (good >= 6 && level > 0) {
+                          change(level - 1);
+                          good = 0;
+                      }
+                  }
+
+                  private void change(int next) {
+                      Minecraft mc = Minecraft.getMinecraft();
+                      if (level == 0) {
+                          particles = mc.gameSettings.particleSetting;
+                          distance = mc.gameSettings.renderDistanceChunks;
+                          cosmeticParticles = manager.cosmetics.particles;
+                          animations = manager.cosmetics.animations;
+                      }
+                      level = next;
+                      mc.gameSettings.particleSetting = level >= 1 ? 2 : particles;
+                      manager.cosmetics.particles = level < 2 && cosmeticParticles;
+                      manager.cosmetics.animations = level < 3 && animations;
+                      int want = level >= 4 ? Math.max(4, distance - 4) : level >= 2 ? Math.max(4, distance - 2) : distance;
+                      if (mc.gameSettings.renderDistanceChunks != want) mc.gameSettings.renderDistanceChunks = want;
+                  }
+
+                  @Override protected void onDisable() {
+                      if (level > 0) change(0);
+                  }
+              }
+
+              /** Para a animacao de agua, lava, fogo e portal (menos envio de textura por tick). */
+              public static class StillBlocks extends Module {
+                  private final List<TextureAtlasSprite> saved = new ArrayList<TextureAtlasSprite>();
+
+                  public StillBlocks() { super("Sem Animacao de Blocos", Category.FPS); }
+
+                  private List<TextureAtlasSprite> animated() {
+                      return ReflectionHelper.getPrivateValue(TextureMap.class,
+                              Minecraft.getMinecraft().getTextureMapBlocks(), "listAnimatedSprites", "field_94258_i");
+                  }
+
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) {
+                      if (e.phase != TickEvent.Phase.END) return;
+                      try {
+                          List<TextureAtlasSprite> list = animated();
+                          if (list.isEmpty()) return;
+                          saved.clear();
+                          saved.addAll(list);
+                          list.clear();
+                      } catch (Exception ex) {
+                          // campo indisponivel: nada muda
+                      }
+                  }
+
+                  @Override protected void onDisable() {
+                      try {
+                          if (animated().isEmpty()) animated().addAll(saved);
+                      } catch (Exception ex) {
+                          // ignorado
+                      }
+                      saved.clear();
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Background.java <<'FIM'
           package com.client.pvp;
 
@@ -58,7 +156,7 @@ jobs:
            * apenas enquanto o quadro e desenhado e devolvidos logo depois.
            */
           public class Camera extends Module {
-              private float yaw, pitch;
+              private float yaw, pitch, smoothYaw, smoothPitch;
               private float realYaw, realPrevYaw, realPitch, realPrevPitch;
               private boolean started, swapped;
               private int oldView;
@@ -80,8 +178,8 @@ jobs:
               }
 
               private void start(Minecraft mc) {
-                  yaw = mc.thePlayer.rotationYaw;
-                  pitch = mc.thePlayer.rotationPitch;
+                  yaw = smoothYaw = mc.thePlayer.rotationYaw;
+                  pitch = smoothPitch = mc.thePlayer.rotationPitch;
                   oldView = mc.gameSettings.thirdPersonView;
                   mc.gameSettings.thirdPersonView = 1;
                   original = mc.mouseHelper;
@@ -91,9 +189,9 @@ jobs:
                           super.mouseXYChange();
                           Minecraft game = Minecraft.getMinecraft();
                           float f = game.gameSettings.mouseSensitivity * 0.6F + 0.2F;
-                          float speed = f * f * f * 8.0F * 0.15F * scale;
+                          float speed = f * f * f * 8.0F * 0.15F * o("Sensibilidade %") / 100F;
                           yaw += deltaX * speed;
-                          pitch -= deltaY * speed * (game.gameSettings.invertMouse != background ? -1 : 1);
+                          pitch -= deltaY * speed * (game.gameSettings.invertMouse != is("Inverter vertical") ? -1 : 1);
                           pitch = Math.max(-90F, Math.min(90F, pitch));
                           deltaX = 0;
                           deltaY = 0;
@@ -111,7 +209,7 @@ jobs:
                       restore();
                       return;
                   }
-                  int hold = value < 1 ? Keyboard.KEY_V : (int) value;
+                  int hold = (int) o("Segurar");
                   if (mc.currentScreen != null || !Display.isActive() || !Keyboard.isKeyDown(hold)) {
                       if (started) onDisable();
                       return;
@@ -121,8 +219,11 @@ jobs:
                   realPrevYaw = p.prevRotationYaw;
                   realPitch = p.rotationPitch;
                   realPrevPitch = p.prevRotationPitch;
-                  p.rotationYaw = p.prevRotationYaw = yaw;
-                  p.rotationPitch = p.prevRotationPitch = pitch;
+                  float keep = o("Suavidade %") / 100F;
+                  smoothYaw = yaw + (smoothYaw - yaw) * keep;
+                  smoothPitch = pitch + (smoothPitch - pitch) * keep;
+                  p.rotationYaw = p.prevRotationYaw = smoothYaw;
+                  p.rotationPitch = p.prevRotationPitch = smoothPitch;
                   swapped = true;
               }
 
@@ -148,7 +249,7 @@ jobs:
               @SubscribeEvent
               public void onPost(RenderPlayerEvent.Post e) {
                   if (swapped && e.entityPlayer == Minecraft.getMinecraft().thePlayer) {
-                      e.entityPlayer.rotationPitch = e.entityPlayer.prevRotationPitch = pitch;
+                      e.entityPlayer.rotationPitch = e.entityPlayer.prevRotationPitch = smoothPitch;
                   }
               }
           }
@@ -379,6 +480,184 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Classic.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.entity.EntityPlayerSP;
+          import net.minecraft.client.renderer.EntityRenderer;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.client.renderer.ItemRenderer;
+          import net.minecraft.client.renderer.OpenGlHelper;
+          import net.minecraft.client.renderer.RenderHelper;
+          import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+          import net.minecraft.item.EnumAction;
+          import net.minecraft.item.ItemMap;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.item.ItemSword;
+          import net.minecraft.item.ItemTool;
+          import net.minecraft.util.BlockPos;
+          import net.minecraft.util.MathHelper;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /** Animacoes no estilo 1.7: golpe visivel ao bloquear, comer, beber e puxar o arco. */
+          public class Classic extends Module {
+              private ItemRenderer original, custom;
+
+              public Classic() { super("Classic Animations", Category.VISUAL); }
+
+              private void set(ItemRenderer renderer) {
+                  ReflectionHelper.setPrivateValue(EntityRenderer.class, Minecraft.getMinecraft().entityRenderer, renderer,
+                          "itemRenderer", "field_78516_c");
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  if (custom != null || Minecraft.getMinecraft().thePlayer == null) return;
+                  try {
+                      original = ReflectionHelper.getPrivateValue(EntityRenderer.class, Minecraft.getMinecraft().entityRenderer,
+                              "itemRenderer", "field_78516_c");
+                      custom = new Renderer(Minecraft.getMinecraft(), this);
+                      set(custom);
+                  } catch (Exception ex) {
+                      System.out.println("[Bedlayon] animacoes indisponiveis: " + ex);
+                      custom = original;
+                  }
+              }
+
+              @Override protected void onDisable() {
+                  try {
+                      if (original != null) set(original);
+                  } catch (Exception ex) {
+                      System.out.println("[Bedlayon] " + ex);
+                  }
+                  custom = original = null;
+              }
+
+              private static final class Renderer extends ItemRenderer {
+                  private final Minecraft mc;
+                  private final Module options;
+                  private boolean failed;
+
+                  Renderer(Minecraft mc, Module options) {
+                      super(mc);
+                      this.mc = mc;
+                      this.options = options;
+                  }
+
+                  private boolean wanted(ItemStack stack) {
+                      if (stack.getItem() instanceof ItemSword) return options.is("Aplicar em espadas");
+                      if (stack.getItem() instanceof ItemTool) return options.is("Aplicar em ferramentas");
+                      return options.is("Aplicar em outros itens");
+                  }
+
+                  @Override
+                  public void renderItemInFirstPerson(float partial) {
+                      ItemStack stack = null;
+                      float equip = 0;
+                      if (!failed) {
+                          try {
+                              stack = ReflectionHelper.getPrivateValue(ItemRenderer.class, this, "itemToRender", "field_78453_b");
+                              Float now = ReflectionHelper.getPrivateValue(ItemRenderer.class, this, "equippedProgress", "field_78454_c");
+                              Float prev = ReflectionHelper.getPrivateValue(ItemRenderer.class, this, "prevEquippedProgress", "field_78451_d");
+                              equip = 1F - (prev + (now - prev) * partial);
+                          } catch (Exception e) {
+                              failed = true;
+                          }
+                      }
+                      EntityPlayerSP p = mc.thePlayer;
+                      if (failed || stack == null || stack.getItem() instanceof ItemMap || !wanted(stack)) {
+                          super.renderItemInFirstPerson(partial);
+                          return;
+                      }
+                      float pitch = p.prevRotationPitch + (p.rotationPitch - p.prevRotationPitch) * partial;
+                      float yaw = p.prevRotationYaw + (p.rotationYaw - p.prevRotationYaw) * partial;
+                      GlStateManager.pushMatrix();
+                      GlStateManager.rotate(pitch, 1, 0, 0);
+                      GlStateManager.rotate(yaw, 0, 1, 0);
+                      RenderHelper.enableStandardItemLighting();
+                      GlStateManager.popMatrix();
+                      int light = mc.theWorld.getCombinedLight(new BlockPos(p.posX, p.posY + p.getEyeHeight(), p.posZ), 0);
+                      OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, light & 65535, light >> 16);
+                      GlStateManager.rotate((p.rotationPitch - (p.prevRenderArmPitch + (p.renderArmPitch - p.prevRenderArmPitch) * partial)) * 0.1F, 1, 0, 0);
+                      GlStateManager.rotate((p.rotationYaw - (p.prevRenderArmYaw + (p.renderArmYaw - p.prevRenderArmYaw) * partial)) * 0.1F, 0, 1, 0);
+                      GlStateManager.enableRescaleNormal();
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate(options.o("Posicao X") / 100F, options.o("Posicao Y") / 100F, options.o("Posicao Z") / 100F);
+
+                      float swing = p.getSwingProgress(partial);
+                      float power = options.o("Intensidade do golpe %") / 100F;
+                      EnumAction action = p.getItemInUseCount() > 0 ? stack.getItemUseAction() : EnumAction.NONE;
+                      if (action == EnumAction.BLOCK) {
+                          transform(equip, options.is("Bloqueio 1.7") ? swing : 0, power);
+                          GlStateManager.translate(-0.5F, 0.2F, 0F);
+                          GlStateManager.rotate(30, 0, 1, 0);
+                          GlStateManager.rotate(-80, 1, 0, 0);
+                          GlStateManager.rotate(60, 0, 1, 0);
+                      } else if (action == EnumAction.EAT || action == EnumAction.DRINK) {
+                          consume(stack, partial);
+                          boolean hit = options.is(action == EnumAction.EAT ? "Comida 1.7" : "Pocoes 1.7");
+                          transform(equip, hit ? swing : 0, power);
+                      } else if (action == EnumAction.BOW) {
+                          transform(equip, options.is("Arco 1.7") ? swing : 0, power);
+                          bow(stack, partial);
+                      } else {
+                          float root = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+                          GlStateManager.translate(-0.4F * root * power,
+                                  0.2F * MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI * 2) * power,
+                                  -0.2F * MathHelper.sin(swing * (float) Math.PI) * power);
+                          transform(equip, swing, power);
+                      }
+                      renderItem(p, stack, ItemCameraTransforms.TransformType.FIRST_PERSON);
+                      GlStateManager.popMatrix();
+                      GlStateManager.disableRescaleNormal();
+                      RenderHelper.disableStandardItemLighting();
+                  }
+
+                  private void transform(float equip, float swing, float power) {
+                      GlStateManager.translate(0.56F, -0.52F, -0.71999997F);
+                      GlStateManager.translate(0F, equip * -0.6F, 0F);
+                      GlStateManager.rotate(45, 0, 1, 0);
+                      float a = MathHelper.sin(swing * swing * (float) Math.PI);
+                      float b = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+                      GlStateManager.rotate(a * -20F * power, 0, 1, 0);
+                      GlStateManager.rotate(b * -20F * power, 0, 0, 1);
+                      GlStateManager.rotate(b * -80F * power, 1, 0, 0);
+                      float size = 0.4F * options.o("Escala %") / 100F;
+                      GlStateManager.scale(size, size, size);
+                  }
+
+                  private void consume(ItemStack stack, float partial) {
+                      float left = mc.thePlayer.getItemInUseCount() - partial + 1F;
+                      float part = left / stack.getMaxItemUseDuration();
+                      float shake = part >= 0.8F ? 0F : MathHelper.abs(MathHelper.cos(left / 4F * (float) Math.PI) * 0.1F);
+                      GlStateManager.translate(0F, shake, 0F);
+                      float k = 1F - (float) Math.pow(part, 27);
+                      GlStateManager.translate(k * 0.6F, k * -0.5F, 0F);
+                      GlStateManager.rotate(k * 90, 0, 1, 0);
+                      GlStateManager.rotate(k * 10, 1, 0, 0);
+                      GlStateManager.rotate(k * 30, 0, 0, 1);
+                  }
+
+                  private void bow(ItemStack stack, float partial) {
+                      GlStateManager.rotate(-18, 0, 0, 1);
+                      GlStateManager.rotate(-12, 0, 1, 0);
+                      GlStateManager.rotate(-8, 1, 0, 0);
+                      GlStateManager.translate(-0.9F, 0.2F, 0F);
+                      float used = stack.getMaxItemUseDuration() - (mc.thePlayer.getItemInUseCount() - partial + 1F);
+                      float pull = used / 20F;
+                      pull = Math.min(1F, (pull * pull + pull * 2F) / 3F);
+                      if (pull > 0.1F) {
+                          GlStateManager.translate(0F, MathHelper.sin((used - 0.1F) * 1.3F) * (pull - 0.1F) * 0.01F, 0F);
+                      }
+                      GlStateManager.translate(0F, 0F, pull * 0.1F);
+                      GlStateManager.scale(1F, 1F, 1F + pull * 0.2F);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/ClientPvP.java <<'FIM'
           package com.client.pvp;
 
@@ -396,10 +675,12 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlay Client", version = "2.0", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlay Client", version = "Definitiva-0.1", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
+              private final KeyBinding cosmeticKey =
+                      new KeyBinding("Cosmeticos", Keyboard.KEY_K, "Bedlay Client");
               private File configFile;
               private ModuleManager manager;
 
@@ -480,6 +761,12 @@ jobs:
                   MinecraftForge.EVENT_BUS.register(manager.cosmetics);
                   MinecraftForge.EVENT_BUS.register(new Vegetation(manager));
                   ClientRegistry.registerKeyBinding(menuKey);
+                  ClientRegistry.registerKeyBinding(cosmeticKey);
+                  manager.register(new Fog(), false);
+                  manager.register(new Classic(), false);
+                  MinecraftForge.EVENT_BUS.register(new PostEffects(manager));
+                  manager.register(new AntiLag.Auto(manager), false);
+                  manager.register(new AntiLag.StillBlocks(), false);
                   MinecraftForge.EVENT_BUS.register(manager);
                   MinecraftForge.EVENT_BUS.register(this);
               }
@@ -491,6 +778,9 @@ jobs:
 
               @SubscribeEvent
               public void onKey(InputEvent.KeyInputEvent event) {
+                  if (cosmeticKey.isPressed()) {
+                      Minecraft.getMinecraft().displayGuiScreen(new CosmeticsGui(manager, null));
+                  }
                   if (menuKey.isPressed()) {
                       Minecraft.getMinecraft().displayGuiScreen(new MenuGui(manager));
                   }
@@ -960,6 +1250,70 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Fog.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.block.material.Material;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.potion.Potion;
+          import net.minecraftforge.client.event.EntityViewRenderEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import org.lwjgl.opengl.GL11;
+
+          /** Neblina propria. Nao mexe em agua, lava nem cegueira. */
+          public class Fog extends Module {
+              private static final int[] COLORS = {0xFFFFFF, 0x6FA8FF, 0xFF5050, 0x9B5CFF, 0x5CD67A, 0xFF8AD0, 0x909090,
+                      0x101010, 0xFFC850};
+              private float red = -1, green, blue, start = -1, end;
+
+              public Fog() { super("Fog", Category.VISUAL); }
+
+              private boolean blocked(EntityViewRenderEvent e) {
+                  if (e.block.getMaterial() == Material.water || e.block.getMaterial() == Material.lava) return true;
+                  return e.entity instanceof net.minecraft.entity.EntityLivingBase
+                          && ((net.minecraft.entity.EntityLivingBase) e.entity).isPotionActive(Potion.blindness);
+              }
+
+              private float speed() { return o("Transicao %") / 100F; }
+
+              @SubscribeEvent
+              public void onColor(EntityViewRenderEvent.FogColors e) {
+                  if (blocked(e)) return;
+                  int i = (int) o("Cor");
+                  int c = i < COLORS.length ? COLORS[i] : (int) o("R") << 16 | (int) o("G") << 8 | (int) o("B");
+                  float tr = (c >> 16 & 255) / 255F, tg = (c >> 8 & 255) / 255F, tb = (c & 255) / 255F;
+                  if (red < 0) { red = e.red; green = e.green; blue = e.blue; }
+                  red += (tr - red) * speed();
+                  green += (tg - green) * speed();
+                  blue += (tb - blue) * speed();
+                  float a = o("Intensidade %") / 100F;
+                  e.red += (red - e.red) * a;
+                  e.green += (green - e.green) * a;
+                  e.blue += (blue - e.blue) * a;
+              }
+
+              @SubscribeEvent
+              public void onFog(EntityViewRenderEvent.RenderFogEvent e) {
+                  if (blocked(e) || e.fogMode < 0) return;
+                  int style = (int) o("Estilo");
+                  if (style == 2) { // realista: exponencial
+                      GlStateManager.setFog(GL11.GL_EXP);
+                      GlStateManager.setFogDensity(o("Densidade %") / 2000F);
+                      return;
+                  }
+                  float wantStart = style == 0 ? 40 : style == 1 ? 4 : style == 3 ? 16 : o("Inicio (blocos)");
+                  float wantEnd = style == 0 ? 140 : style == 1 ? 40 : style == 3 ? 80 : o("Fim (blocos)");
+                  if (start < 0) { start = wantStart; end = wantEnd; }
+                  start += (wantStart - start) * speed();
+                  end += (wantEnd - end) * speed();
+                  GlStateManager.setFog(GL11.GL_LINEAR);
+                  GlStateManager.setFogStart(Math.min(start, end - 1));
+                  GlStateManager.setFogEnd(end);
+              }
+
+              @Override protected void onDisable() { red = start = -1; }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Fps.java <<'FIM'
           package com.client.pvp;
 
@@ -1037,11 +1391,11 @@ jobs:
                               || fx instanceof EntityDropParticleFX || fx instanceof EntityBubbleFX)) return;
                       if (on(5) && (fx instanceof EntityCrit2FX || fx instanceof EntitySpellParticleFX)) return;
                       Entity view = Minecraft.getMinecraft().thePlayer;
-                      if (far.isEnabled() && view != null && view.getDistanceSqToEntity(fx) > 256) return;
+                      if (far.isEnabled() && view != null && view.getDistanceSqToEntity(fx) > far.o("Distancia") * far.o("Distancia")) return;
                       if (limit.isEnabled()) {
                           long now = System.currentTimeMillis();
                           if (now - window > 50) { window = now; count = 0; }
-                          if (++count > 30) return;
+                          if (++count > limit.o("Maximo por instante")) return;
                       }
                       super.addEffect(fx);
                   }
@@ -1079,7 +1433,7 @@ jobs:
 
                   @SubscribeEvent
                   public void onTick(TickEvent.ClientTickEvent e) {
-                      if (e.phase == TickEvent.Phase.END && ++ticks % 5 == 0) apply(reduced);
+                      if (e.phase == TickEvent.Phase.END && ++ticks % 5 == 0) apply(opts.containsKey("Alcance %") ? o("Alcance %") / 100.0 : reduced);
                   }
 
                   @Override protected void onDisable() { apply(normal); }
@@ -1090,7 +1444,7 @@ jobs:
                   @SubscribeEvent
                   public void onRender(RenderLivingEvent.Pre e) {
                       if (!(e.entity instanceof EntityPlayer)
-                              && e.entity.getDistanceSqToEntity(Minecraft.getMinecraft().thePlayer) > 1024) e.setCanceled(true);
+                              && e.entity.getDistanceSqToEntity(Minecraft.getMinecraft().thePlayer) > o("Distancia") * o("Distancia")) e.setCanceled(true);
                   }
               }
 
@@ -1259,7 +1613,7 @@ jobs:
                   add("Pack Display", 4, "Pacote de texturas", "o 8 8 6;d 6 5 1.2;d 10 5 1.2;d 5 9 1.2;d 10 11 1.8");
                   add("Hitboxes", 1, "Caixas das entidades", "l 2 5 11 5;l 11 5 11 14;l 11 14 2 14;l 2 14 2 5;l 5 2 14 2;l 14 2 14 11;l 2 5 5 2;l 11 5 14 2;l 11 14 14 11");
                   add("TimeChanger", 1, "Escolhe a hora", "o 8 8 6;d 8 8 3;l 8 1 8 2;l 8 14 8 15");
-                  add("Animations", 1, "Animacoes", "l 3 13 13 3;l 2 10 6 14;l 10 2 14 3;l 3 5 7 2");
+                  add("Classic Animations", 1, "Animacoes da 1.7", "l 3 13 13 3;l 2 10 6 14;l 10 2 14 3;l 3 5 7 2");
                   add("BossBar", 0, "Esconde a barra", "r 1 8 14 3;d 5 4 1.3;d 11 4 1.3");
                   add("Combo Counter", 2, "Acertos seguidos", "l 9 1 4 9;l 4 9 8 9;l 8 9 6 15;l 6 15 12 7;l 12 7 8 7;l 8 7 9 1");
                   add("Timers", 0, "Tempo jogado", "l 4 2 12 2;l 4 14 12 14;l 5 2 11 14;l 11 2 5 14");
@@ -1332,6 +1686,9 @@ jobs:
                   add("FPS em Segundo Plano", 7, "Economiza fora do jogo", "r 2 3 12 8;l 5 14 11 14;l 8 11 8 14;l 6 5 6 9;l 10 5 10 9");
                   add("Jogadores Online", 5, "Pessoas no servidor", "d 5 5 2.2;d 11 5 2.2;l 2 13 5 9;l 5 9 8 13;l 8 13 11 9;l 11 9 14 13");
                   add("Sem Vegetacao", 7, "Esconde plantas", "l 8 14 8 8;l 8 11 4 6;l 8 10 12 5;l 2 2 14 14");
+                  add("Anti-Lag", 7, "Ajusta se o FPS cair", "l 1 10 5 10;l 5 10 7 3;l 7 3 10 13;l 10 13 12 8;l 12 8 15 8");
+                  add("Sem Animacao de Blocos", 7, "Agua e lava paradas", "r 4 3 3 10;r 9 3 3 10");
+                  add("Fog", 1, "Neblina propria", "l 2 5 11 5;l 5 8 14 8;l 2 11 12 11;l 6 14 14 14");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -1509,6 +1866,7 @@ jobs:
                   UI.shape(left, top, w, h, 6, 0xB80B1015, true, 0);
                   UI.shape(left + 10, top + 5, 92, 15, 4, 0x60000000, true, 0);
                   UI.center("Categoria: " + CATS[cat], left + 56, top + 9, 0.6F, UI.ACCENT);
+                  UI.button("Cosmeticos (K)", left + 108, top + 5, 76, 15, mx, my);
                   UI.shape(left + w - 122, top + 5, 112, 15, 4, 0x70000000, true, 0);
                   UI.text("\u2315 |", left + w - 120, top + 8, 0.8F, UI.MUTED);
                   search.drawTextBox();
@@ -1528,9 +1886,9 @@ jobs:
                       UI.shape(left + w - 6, viewTop() + (int) ((viewH() - bar) * scroll / maxScroll()), 3, bar, 1.5F,
                               0xFF000000 | Theme.accent, true, 0);
                   }
-                  UI.center("Esquerdo: ligar  |  Direito ou \u2699: configurar", left + w / 2, top + h - 9, 0.55F, UI.MUTED);
+                  UI.center("Toque: configurar  |  Chave ou botao direito: ligar", left + w / 2, top + h - 9, 0.55F, UI.MUTED);
                   Icons.cat(width - 74, height - 22, 18);
-                  UI.text("BEDLAY", width - 54, height - 16, 1F, UI.WHITE);
+                  UI.text("BEDLAYON", width - 60, height - 16, 1F, UI.WHITE);
                   net.minecraft.client.renderer.GlStateManager.popMatrix();
               }
 
@@ -1549,12 +1907,12 @@ jobs:
                   int tint = UI.mix(0x8A939C, Theme.accent, on);
                   Icons.draw(info.name, x + 6, y + 6 - (int) (over * 1.5F), 14, m == null ? 0x4A525C : tint);
                   drawRect(x + 24, y + 7, x + 25, y + 19, UI.mix(0x80808890, accent, on));
-                  float size = Math.min(0.75F, (cardW - 40F) / fontRendererObj.getStringWidth(info.name));
+                  float size = Math.min(0.75F, (cardW - 58F) / fontRendererObj.getStringWidth(info.name));
                   UI.text(info.name, x + 29, y + 10, size, m == null ? 0xFF5A626C : UI.mix(0xFF8A939C, UI.WHITE, on));
                   if (m == null) {
                       UI.text("Em breve", x + cardW - 27, y + 19, 0.45F, UI.MUTED);
                   } else {
-                      UI.text("\u2699", x + cardW - 9, y + 17, 0.7F, UI.mix(0xFF8A939C, accent, on));
+                      UI.toggle(x + cardW - 25, y + 13, m.isEnabled());
                   }
               }
 
@@ -1575,6 +1933,10 @@ jobs:
                       if (i == 4) mc.displayGuiScreen(new ThemeGui(this));
                       if (i == 5) mc.displayGuiScreen(new PerformanceGui(this, manager));
                       if (i == 6) mc.displayGuiScreen(new CosmeticsGui(manager, this));
+                      return;
+                  }
+                  if (UI.over(mx, my, left + 108, top + 5, 76, 15)) {
+                      mc.displayGuiScreen(new CosmeticsGui(manager, this));
                       return;
                   }
                   if (UI.over(mx, my, left + 10, top + 5, 92, 15)) {
@@ -1598,7 +1960,7 @@ jobs:
                   for (int n = 0; n < shown.size(); n++) {
                       Module m = manager.find(shown.get(n).name);
                       if (m == null || !UI.over(mx, my, cx(n), cy(n), cardW, 26)) continue;
-                      if (settings || UI.over(mx, my, cx(n) + cardW - 16, cy(n) + 11, 16, 15)) {
+                      if (!settings && !UI.over(mx, my, cx(n) + cardW - 27, cy(n) + 11, 27, 15)) {
                           mc.displayGuiScreen(new SettingsGui(manager, m));
                       } else {
                           manager.toggle(m);
@@ -1696,26 +2058,30 @@ jobs:
                       return clicks.size();
                   }
 
-                  @Override public String text() { return "CPS: " + count(left) + " | " + count(right); }
+                  @Override public String text() { int m = (int) o("Botoes");
+                      return "CPS: " + (m == 1 ? "" + count(left) : m == 2 ? "" + count(right) : count(left) + " | " + count(right)); }
               }
 
               public static class Coords extends Module {
                   public Coords() { super("Coordenadas", Category.HUD); }
                   @Override public String text() {
                       return "X: " + (int) Math.floor(mc().thePlayer.posX)
-                              + " Y: " + (int) Math.floor(mc().thePlayer.posY)
-                              + " Z: " + (int) Math.floor(mc().thePlayer.posZ);
+                              + (is("Mostrar altura Y") ? " Y: " + (int) Math.floor(mc().thePlayer.posY) : "")
+                              + " Z: " + (int) Math.floor(mc().thePlayer.posZ)
+                              + (is("Mostrar chunk") ? " C: " + mc().thePlayer.chunkCoordX + "," + mc().thePlayer.chunkCoordZ : "");
                   }
               }
 
               public static class Direction extends Module {
                   public Direction() { super("Direcao", Category.HUD); }
-                  @Override public String text() { return "Direcao: " + mc().thePlayer.getHorizontalFacing().getName(); }
+                  @Override public String text() { return "Direcao: " + mc().thePlayer.getHorizontalFacing().getName()
+                          + (is("Mostrar graus") ? " " + ((Math.round(mc().thePlayer.rotationYaw) % 360 + 360) % 360) : ""); }
               }
 
               public static class Clock extends Module {
                   public Clock() { super("Relogio", Category.HUD); }
-                  @Override public String text() { return new SimpleDateFormat("HH:mm").format(new Date()); }
+                  @Override public String text() { String f = (is("Formato 12h") ? "hh:mm" : "HH:mm") + (is("Segundos") ? ":ss" : "");
+                      return new SimpleDateFormat(f).format(new Date()); }
               }
 
               public static class Ping extends Module {
@@ -1734,7 +2100,9 @@ jobs:
                   @Override public String text() {
                       GameSettings s = mc().gameSettings;
                       return k(s.keyBindForward, "W") + k(s.keyBindLeft, "A") + k(s.keyBindBack, "S")
-                              + k(s.keyBindRight, "D") + k(s.keyBindJump, "PULO");
+                              + k(s.keyBindRight, "D") + (is("Tecla de pulo") ? k(s.keyBindJump, "PULO") : "")
+                              + (is("Tecla shift") ? k(s.keyBindSneak, "SHIFT") : "")
+                              + (is("Botoes do mouse") ? k(s.keyBindAttack, "LMB") + k(s.keyBindUseItem, "RMB") : "");
                   }
               }
 
@@ -1745,7 +2113,8 @@ jobs:
                       for (int i = 3; i >= 0; i--) {
                           ItemStack item = mc().thePlayer.inventory.armorInventory[i];
                           if (item != null && item.getMaxDamage() > 0) {
-                              out += (item.getMaxDamage() - item.getItemDamage()) + " ";
+                              int rest = item.getMaxDamage() - item.getItemDamage();
+                              out += (is("Formato") ? rest * 100 / item.getMaxDamage() + "%" : "" + rest) + " ";
                           }
                       }
                       return out.length() == 0 ? null : "Armadura: " + out;
@@ -1757,7 +2126,7 @@ jobs:
                   @Override public String text() {
                       String out = "";
                       for (PotionEffect e : mc().thePlayer.getActivePotionEffects()) {
-                          out += I18n.format(e.getEffectName()) + " " + Potion.getDurationString(e) + "  ";
+                          out += I18n.format(e.getEffectName()) + (is("Mostrar duracao") ? " " + Potion.getDurationString(e) : "") + "  ";
                       }
                       return out.length() == 0 ? null : out;
                   }
@@ -1768,7 +2137,8 @@ jobs:
 
                   @SubscribeEvent
                   public void onTick(TickEvent.ClientTickEvent e) {
-                      if (mc().thePlayer != null && mc().currentScreen == null) {
+                      if (mc().thePlayer != null && mc().currentScreen == null
+                              && (!is("So andando para frente") || mc().gameSettings.keyBindForward.isKeyDown())) {
                           KeyBinding.setKeyBindState(mc().gameSettings.keyBindSprint.getKeyCode(), true);
                       }
                   }
@@ -1783,16 +2153,19 @@ jobs:
                   public Fullbright() { super("Fullbright", Category.VISUAL); }
                   @Override protected void onEnable() {
                       old = Math.min(mc().gameSettings.gammaSetting, 1.0F);
-                      mc().gameSettings.gammaSetting = 100.0F;
+                      mc().gameSettings.gammaSetting = o("Brilho %") / 100F;
                   }
                   @Override protected void onDisable() { mc().gameSettings.gammaSetting = old; }
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) { mc().gameSettings.gammaSetting = o("Brilho %") / 100F; }
               }
 
               public static class Memory extends Module {
                   public Memory() { super("Memoria", Category.HUD); }
                   @Override public String text() {
                       Runtime r = Runtime.getRuntime();
-                      return "Memoria: " + (r.totalMemory() - r.freeMemory()) / 1048576 + " MB";
+                      long used = r.totalMemory() - r.freeMemory();
+                      return "Memoria: " + (is("Formato") ? used * 100 / r.maxMemory() + "%" : used / 1048576 + " MB");
                   }
               }
 
@@ -1854,6 +2227,10 @@ jobs:
                   @SubscribeEvent
                   public void onTick(TickEvent.ClientTickEvent e) {
                       if (mc().thePlayer != null && mc().currentScreen == null) {
+                          if (is("Pausar no ar") && !mc().thePlayer.onGround) {
+                              KeyBinding.setKeyBindState(mc().gameSettings.keyBindSneak.getKeyCode(), false);
+                              return;
+                          }
                           KeyBinding.setKeyBindState(mc().gameSettings.keyBindSneak.getKeyCode(), true);
                       }
                   }
@@ -1868,31 +2245,38 @@ jobs:
                   @Override protected void onDisable() { mc().getRenderManager().setDebugBoundingBox(false); }
               }
 
-              /** value = minutos do dia (0 a 1439). So muda o mundo visto neste cliente. */
               public static class TimeChanger extends Module {
-                  public TimeChanger() { super("TimeChanger", Category.VISUAL); value = 720; }
+                  public TimeChanger() { super("TimeChanger", Category.VISUAL); }
                   @SubscribeEvent
                   public void onRender(TickEvent.RenderTickEvent e) {
-                      if (e.phase == TickEvent.Phase.START && mc().theWorld != null) {
-                          mc().theWorld.setWorldTime((long) ((value / 60F + 18F) % 24F * 1000F));
-                      }
+                      if (e.phase != TickEvent.Phase.START || mc().theWorld == null) return;
+                      float[] ready = {0, 6, 9, 12, 15, 18, 21, 0};
+                      int preset = (int) o("Horario pronto");
+                      float hours = preset == 0 ? o("Hora") + o("Minuto") / 60F : ready[preset];
+                      mc().theWorld.setWorldTime((long) ((hours + 18F) % 24F * 1000F));
                   }
               }
 
               public static class Zoom extends Module {
+                  public static boolean active;
                   private boolean zooming;
                   private float old;
                   public Zoom() { super("Zoom (tecla C)", Category.PVP); }
 
                   @SubscribeEvent
                   public void onTick(TickEvent.ClientTickEvent e) {
-                      boolean down = mc().currentScreen == null && Keyboard.isKeyDown(Keyboard.KEY_C);
+                      boolean down = mc().currentScreen == null && Keyboard.isKeyDown((int) o("Segurar"));
                       if (down && !zooming) {
                           old = mc().gameSettings.fovSetting;
-                          mc().gameSettings.fovSetting = 30.0F;
                           zooming = true;
                       } else if (!down && zooming) {
                           restore();
+                      }
+                      active = zooming;
+                      if (zooming) {
+                          float goal = o("Campo de visao");
+                          float now = mc().gameSettings.fovSetting;
+                          mc().gameSettings.fovSetting = is("Suave") ? now + (goal - now) * 0.5F : goal;
                       }
                   }
 
@@ -1901,7 +2285,7 @@ jobs:
                       zooming = false;
                   }
 
-                  @Override protected void onDisable() { restore(); }
+                  @Override protected void onDisable() { restore(); active = false; }
               }
           }
           FIM
@@ -1943,6 +2327,12 @@ jobs:
                   GlStateManager.color(0.0F, 0.9F, 1.0F, 1.0F);
               }
 
+              private static void tint(Module m) {
+                  int c = m.color == 0 ? 0x00E5FF : Module.COLORS[m.color];
+                  GL11.glLineWidth(m.o("Espessura"));
+                  GlStateManager.color((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, 1);
+              }
+
               private static void endLines() {
                   GL11.glLineWidth(1.0F);
                   GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
@@ -1963,10 +2353,12 @@ jobs:
                       GlStateManager.translate(x, y, 0);
                       GlStateManager.scale(scale, scale, 1);
                       GlStateManager.translate(-x, -y, 0);
-                      Gui.drawRect(x - 6, y, x - 2, y + 1, c);
-                      Gui.drawRect(x + 3, y, x + 7, y + 1, c);
-                      Gui.drawRect(x, y - 6, x + 1, y - 2, c);
-                      Gui.drawRect(x, y + 3, x + 1, y + 7, c);
+                      int len = (int) o("Comprimento"), gap = (int) o("Espaco");
+                      if (is("Ponto central")) Gui.drawRect(x, y, x + 1, y + 1, c);
+                      Gui.drawRect(x - gap - len, y, x - gap, y + 1, c);
+                      Gui.drawRect(x + gap + 1, y, x + gap + len + 1, y + 1, c);
+                      Gui.drawRect(x, y - gap - len, x + 1, y - gap, c);
+                      Gui.drawRect(x, y + gap + 1, x + 1, y + gap + len + 1, c);
                       GlStateManager.popMatrix();
                   }
               }
@@ -1986,6 +2378,7 @@ jobs:
                       double y = e.player.lastTickPosY + (e.player.posY - e.player.lastTickPosY) * t;
                       double z = e.player.lastTickPosZ + (e.player.posZ - e.player.lastTickPosZ) * t;
                       beginLines();
+                      tint(this);
                       RenderGlobal.drawSelectionBoundingBox(block.getSelectedBoundingBox(mc().theWorld, pos)
                               .expand(0.002, 0.002, 0.002).offset(-x, -y, -z));
                       endLines();
@@ -2002,6 +2395,7 @@ jobs:
                       double x = (mc().thePlayer.chunkCoordX << 4) - px;
                       double z = (mc().thePlayer.chunkCoordZ << 4) - pz;
                       beginLines();
+                      tint(this);
                       GL11.glBegin(GL11.GL_LINES);
                       for (int i = 0; i <= 16; i += 16) {
                           for (int j = 0; j <= 16; j += 16) {
@@ -2024,7 +2418,7 @@ jobs:
                       boolean end = s.startsWith("1st Killer") || s.startsWith("Winner");
                       if (end && System.currentTimeMillis() - last > 30000) {
                           last = System.currentTimeMillis();
-                          mc().thePlayer.sendChatMessage("gg");
+                          mc().thePlayer.sendChatMessage(new String[] {"gg", "GG", "gg wp"}[(int) o("Mensagem")]);
                       }
                   }
               }
@@ -2034,9 +2428,9 @@ jobs:
                   public AutoText() { super("AutoText", Category.PVP); }
                   @SubscribeEvent
                   public void onKey(InputEvent.KeyInputEvent e) {
-                      if (pressed(Keyboard.KEY_H) && System.currentTimeMillis() - last > 3000) {
+                      if (pressed((int) o("Tecla")) && System.currentTimeMillis() - last > 3000) {
                           last = System.currentTimeMillis();
-                          mc().thePlayer.sendChatMessage("gl hf");
+                          mc().thePlayer.sendChatMessage(new String[] {"gl hf", "gg", "boa partida"}[(int) o("Mensagem")]);
                       }
                   }
               }
@@ -2046,7 +2440,11 @@ jobs:
                   public FovChanger() { super("FOV Changer", Category.VISUAL); }
                   @Override protected void onEnable() {
                       old = Math.min(mc().gameSettings.fovSetting, 90.0F);
-                      mc().gameSettings.fovSetting = 100.0F;
+                      mc().gameSettings.fovSetting = o("Campo de visao");
+                  }
+                  @SubscribeEvent
+                  public void onTickFov(net.minecraftforge.fml.common.gameevent.TickEvent.ClientTickEvent e) {
+                      if (!Mods.Zoom.active) mc().gameSettings.fovSetting = o("Campo de visao");
                   }
                   @Override protected void onDisable() { mc().gameSettings.fovSetting = old; }
               }
@@ -2057,15 +2455,15 @@ jobs:
                   public Waypoints() { super("Waypoints", Category.MUNDO); }
                   @SubscribeEvent
                   public void onKey(InputEvent.KeyInputEvent e) {
-                      if (pressed(Keyboard.KEY_B)) {
+                      if (pressed((int) o("Marcar local"))) {
                           point = new BlockPos(mc().thePlayer);
                           dimension = mc().thePlayer.dimension;
                       }
                   }
                   @Override public String text() {
-                      if (point == null || dimension != mc().thePlayer.dimension) return "Waypoint: aperte B";
+                      if (point == null || dimension != mc().thePlayer.dimension) return "Waypoint: marque um local";
                       return "Waypoint: " + point.getX() + " " + point.getY() + " " + point.getZ()
-                              + " (" + (int) Math.sqrt(mc().thePlayer.getDistanceSq(point)) + "m)";
+                              + (is("Mostrar distancia") ? " (" + (int) Math.sqrt(mc().thePlayer.getDistanceSq(point)) + "m)" : "");
                   }
               }
 
@@ -2078,7 +2476,7 @@ jobs:
                   public void onAttack(AttackEntityEvent e) {
                       if (e.entityPlayer != mc().thePlayer) return;
                       long now = System.currentTimeMillis();
-                      if (now - last > 2000 || target != e.target.getEntityId()) hits = 0;
+                      if (now - last > o("Zerar apos (s)") * 1000 || target != e.target.getEntityId()) hits = 0;
                       if (now - last > 450 || hits == 0) {
                           hits++;
                           last = now;
@@ -2086,7 +2484,7 @@ jobs:
                       }
                   }
                   @Override public String text() {
-                      if (mc().thePlayer.hurtTime > 0 || System.currentTimeMillis() - last > 2000) hits = 0;
+                      if (mc().thePlayer.hurtTime > 0 || System.currentTimeMillis() - last > o("Zerar apos (s)") * 1000) hits = 0;
                       return "Combo: " + hits;
                   }
               }
@@ -2099,7 +2497,7 @@ jobs:
                       if (e.entityPlayer == mc().thePlayer) distance = e.entityPlayer.getDistanceToEntity(e.target);
                   }
                   @Override public String text() {
-                      return "Distancia aprox.: " + Math.round(distance * 10) / 10.0 + "m";
+                      return "Distancia aprox.: " + String.format("%." + (int) o("Casas decimais") + "f", distance) + "m";
                   }
               }
           }
@@ -2151,7 +2549,7 @@ jobs:
                   @Override public String text() {
                       ItemStack held = mc().thePlayer.getHeldItem();
                       boolean web = held != null && held.getItem() == Item.getItemFromBlock(Blocks.web);
-                      return web && mc().thePlayer.fallDistance > 3 ? "TEIA AGORA!" : null;
+                      return web && mc().thePlayer.fallDistance > o("Altura da queda") ? "TEIA AGORA!" : null;
                   }
               }
 
@@ -2162,7 +2560,7 @@ jobs:
                       if (held == null) return null;
                       List<String> tip = held.getTooltip(mc().thePlayer, false);
                       String out = "";
-                      for (int i = 0; i < tip.size() && i < 4; i++) {
+                      for (int i = 0; i < tip.size() && i < (int) o("Linhas"); i++) {
                           if (tip.get(i).length() > 0) out += tip.get(i) + "  ";
                       }
                       if (held.getMaxDamage() > 0) out += "(" + (held.getMaxDamage() - held.getItemDamage()) + ")";
@@ -2175,8 +2573,10 @@ jobs:
                   public Particles() { super("Particles", Category.VISUAL); }
                   @Override protected void onEnable() {
                       old = mc().gameSettings.particleSetting;
-                      mc().gameSettings.particleSetting = 2;
+                      mc().gameSettings.particleSetting = o("Nivel") > 0.5F ? 2 : 1;
                   }
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) { mc().gameSettings.particleSetting = o("Nivel") > 0.5F ? 2 : 1; }
                   @Override protected void onDisable() { mc().gameSettings.particleSetting = old == 2 ? 0 : old; }
               }
 
@@ -2186,7 +2586,7 @@ jobs:
                   public void onChat(ClientChatReceivedEvent e) {
                       String name = mc().getSession().getUsername();
                       String s = e.message.getFormattedText();
-                      if (s.contains(name)) e.message = new ChatComponentText(s.replace(name, "Voce"));
+                      if (s.contains(name)) e.message = new ChatComponentText(s.replace(name, new String[] {"Voce", "Player", "Eu"}[(int) o("Mostrar como")]));
                   }
               }
 
@@ -2198,7 +2598,7 @@ jobs:
                       if (mc().thePlayer == null || mc().getCurrentServerData() == null) return;
                       String ip = mc().getCurrentServerData().serverIP.toLowerCase();
                       if (!ip.endsWith("hypixel.net")) return;
-                      if (System.currentTimeMillis() - last > 900000) {
+                      if (System.currentTimeMillis() - last > o("Intervalo (min)") * 60000) {
                           last = System.currentTimeMillis();
                           mc().thePlayer.sendChatMessage("/tip all");
                       }
@@ -2213,7 +2613,7 @@ jobs:
 
                   @SubscribeEvent
                   public void onTick(TickEvent.ClientTickEvent e) {
-                      if (e.phase != TickEvent.Phase.END || mc().theWorld == null || ++ticks % 20 != 0) return;
+                      if (e.phase != TickEvent.Phase.END || mc().theWorld == null || ++ticks % (20 * Math.max(1, (int) o("Atualizar (s)"))) != 0) return;
                       if (texture == null) texture = new DynamicTexture(SIZE, SIZE);
                       int[] pixels = texture.getTextureData();
                       int px = (int) Math.floor(mc().thePlayer.posX), pz = (int) Math.floor(mc().thePlayer.posZ);
@@ -2230,12 +2630,16 @@ jobs:
                   @SubscribeEvent
                   public void onRender(RenderGameOverlayEvent.Text e) {
                       if (texture == null) return;
-                      int left = new ScaledResolution(mc()).getScaledWidth() - SIZE - 6, top = 6;
+                      float k = o("Tamanho %") / 100F;
+                      int left = o("Canto") > 0.5F ? 6 : (int) (new ScaledResolution(mc()).getScaledWidth() / k) - SIZE - 6, top = 6;
+                      GlStateManager.pushMatrix();
+                      GlStateManager.scale(k, k, 1);
                       Gui.drawRect(left - 2, top - 2, left + SIZE + 2, top + SIZE + 2, 0xFF00A8D8);
                       GlStateManager.color(1, 1, 1, 1);
                       GlStateManager.bindTexture(texture.getGlTextureId());
                       Gui.drawModalRectWithCustomSizedTexture(left, top, 0, 0, SIZE, SIZE, SIZE, SIZE);
                       Gui.drawRect(left + SIZE / 2 - 1, top + SIZE / 2 - 1, left + SIZE / 2 + 2, top + SIZE / 2 + 2, 0xFFFF3030);
+                      GlStateManager.popMatrix();
                   }
               }
           }
@@ -2275,8 +2679,6 @@ jobs:
                   String want = null;
                   if (mc.theWorld != null) {
                       if (manager.find("InventoryBlur").isEnabled() && mc.currentScreen instanceof GuiContainer) want = "blur";
-                      else if (manager.find("MotionBlur").isEnabled()) want = "phosphor";
-                      else if (manager.find("Saturation").isEnabled()) want = "color_convolve";
                   }
                   if (want == null) {
                       if (current != null) mc.entityRenderer.stopUseShader();
@@ -2327,7 +2729,7 @@ jobs:
                       int c = COLORS[color];
                       GlStateManager.disableTexture2D();
                       GlStateManager.disableLighting();
-                      GL11.glLineWidth(2.0F);
+                      GL11.glLineWidth(o("Espessura"));
                       GlStateManager.color((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, 1);
                       for (Entity en : mc.theWorld.loadedEntityList) {
                           if (en != mc.thePlayer && en instanceof EntityLivingBase && ((EntityLivingBase) en).hurtTime > 0
@@ -2388,7 +2790,7 @@ jobs:
                   @Override public String text() {
                       int fuse = -1;
                       for (Entity e : mc().theWorld.loadedEntityList) {
-                          if (e instanceof EntityTNTPrimed && mc().thePlayer.getDistanceSqToEntity(e) < 256) {
+                          if (e instanceof EntityTNTPrimed && mc().thePlayer.getDistanceSqToEntity(e) < o("Raio (blocos)") * o("Raio (blocos)")) {
                               int f = ((EntityTNTPrimed) e).fuse;
                               if (fuse < 0 || f < fuse) fuse = f;
                           }
@@ -2414,7 +2816,7 @@ jobs:
                   public void onName(RenderLivingEvent.Specials.Pre e) {
                       // nomes de jogadores sao mantidos
                       if (!(e.entity instanceof EntityPlayer)
-                              && e.entity.getDistanceSqToEntity(mc().thePlayer) > 576) e.setCanceled(true);
+                              && e.entity.getDistanceSqToEntity(mc().thePlayer) > o("Distancia") * o("Distancia")) e.setCanceled(true);
                   }
               }
           }
@@ -2456,10 +2858,10 @@ jobs:
 
                   @SubscribeEvent(priority = EventPriority.LOWEST)
                   public void onPre(RenderPlayerEvent.Pre e) {
-                      if (!background && e.entityPlayer != Minecraft.getMinecraft().thePlayer) return;
+                      if (!is("Outros jogadores") && e.entityPlayer != Minecraft.getMinecraft().thePlayer) return;
                       for (int i = 0; i < 4; i++) {
                           kept[i] = e.entityPlayer.inventory.armorInventory[i];
-                          if (((int) value & (1 << i)) != 0) e.entityPlayer.inventory.armorInventory[i] = null;
+                          if (is(new String[] {"Botas", "Calcas", "Peitoral", "Capacete"}[i])) e.entityPlayer.inventory.armorInventory[i] = null;
                       }
                       hidden = true;
                   }
@@ -2537,7 +2939,7 @@ jobs:
               public static class Durability extends Module {
                   public Durability() { super("Alerta de Quebra", Category.ITENS); color = 3; }
                   private boolean low(ItemStack s) {
-                      return s != null && s.isItemStackDamageable() && s.getMaxDamage() - s.getItemDamage() <= s.getMaxDamage() / 10;
+                      return s != null && s.isItemStackDamageable() && (s.getMaxDamage() - s.getItemDamage()) * 100 <= s.getMaxDamage() * o("Avisar com %");
                   }
                   @Override public String text() {
                       if (low(mc().thePlayer.getHeldItem())) return "ITEM QUASE QUEBRANDO";
@@ -2552,7 +2954,7 @@ jobs:
                   public Health() { super("Alerta de Vida", Category.PVP); color = 4; }
                   @Override public String text() {
                       float hp = mc().thePlayer.getHealth();
-                      return hp > 0 && hp <= 6 ? "VIDA BAIXA" : null;
+                      return hp > 0 && hp <= o("Avisar com vida") ? "VIDA BAIXA" : null;
                   }
               }
           }
@@ -2621,7 +3023,7 @@ jobs:
                   @Override protected void onEnable() {
                       try {
                           original = renders().get(EntityItem.class);
-                          renders().put(EntityItem.class, new Flat(mc().getRenderManager()));
+                          renders().put(EntityItem.class, new Flat(mc().getRenderManager(), this));
                       } catch (Exception e) {
                           System.out.println("[Bedlay] ItemPhysic indisponivel: " + e);
                       }
@@ -2634,7 +3036,8 @@ jobs:
               }
 
               private static final class Flat extends Render<EntityItem> {
-                  Flat(RenderManager manager) { super(manager); }
+                  private final Module owner;
+                  Flat(RenderManager manager, Module owner) { super(manager); this.owner = owner; }
 
                   @Override
                   public void doRender(EntityItem item, double x, double y, double z, float yaw, float partial) {
@@ -2646,6 +3049,8 @@ jobs:
                       GlStateManager.translate((float) x, (float) y + (block ? 0.12F : 0.02F), (float) z);
                       GlStateManager.rotate(item.getEntityId() * 47 % 360, 0, 1, 0);
                       if (!block) GlStateManager.rotate(90, 1, 0, 0);
+                      float k = owner.o("Tamanho %") / 100F;
+                      GlStateManager.scale(k, k, k);
                       GlStateManager.enableBlend();
                       mc().getRenderItem().renderItem(stack, ItemCameraTransforms.TransformType.GROUND);
                       GlStateManager.disableBlend();
@@ -2670,7 +3075,8 @@ jobs:
                           if (s == null || s.getItem() != Items.potionitem) continue;
                           int c = 0xFF000000 | Items.potionitem.getColorFromItemStack(s, 0);
                           int x = r.getScaledWidth() / 2 - 90 + i * 20, y = r.getScaledHeight() - 21;
-                          Gui.drawRect(x, y, x + 20, y + 1, c);
+                          int th = (int) o("Espessura");
+                          Gui.drawRect(x, y, x + 20, y + th, c);
                           Gui.drawRect(x, y + 19, x + 20, y + 21, c);
                           Gui.drawRect(x, y, x + 1, y + 20, c);
                           Gui.drawRect(x + 19, y, x + 20, y + 20, c);
@@ -2702,7 +3108,7 @@ jobs:
                       hidden.clear();
                       for (Entity en : mc().theWorld.loadedEntityList) {
                           if (en instanceof EntityLivingBase && !(en instanceof EntityPlayer) && !en.isInvisible()
-                                  && mc().thePlayer.getDistanceSqToEntity(en) > 144 && !mc().thePlayer.canEntityBeSeen(en)) {
+                                  && mc().thePlayer.getDistanceSqToEntity(en) > o("Ignorar ate (blocos)") * o("Ignorar ate (blocos)") && !mc().thePlayer.canEntityBeSeen(en)) {
                               hidden.put(en, true);
                           }
                       }
@@ -2722,7 +3128,7 @@ jobs:
                   public void onRender(TickEvent.RenderTickEvent e) {
                       if (e.phase != TickEvent.Phase.END || Display.isActive()) return;
                       try {
-                          Thread.sleep(80L);
+                          Thread.sleep((long) (1000F / Math.max(1F, o("FPS fora do jogo"))));
                       } catch (InterruptedException ignored) {
                           Thread.currentThread().interrupt();
                       }
@@ -2751,6 +3157,16 @@ jobs:
               public float value = 0;
               public boolean background = false;
               public String cached;
+              public final java.util.LinkedHashMap<String, Opt> opts = new java.util.LinkedHashMap<String, Opt>();
+
+              public float o(String n) {
+                  Opt opt = opts.get(n);
+                  return opt == null ? 0F : opt.value;
+              }
+
+              public boolean is(String n) {
+                  return o(n) > 0.5F;
+              }
 
               public boolean isHud() {
                   try {
@@ -2776,8 +3192,13 @@ jobs:
                   GlStateManager.pushMatrix();
                   GlStateManager.translate(x(), y(index), 0);
                   GlStateManager.scale(scale, scale, 1);
-                  if (background) Gui.drawRect(-2, -2, font.getStringWidth(text) + 2, 10, 0x90000000);
-                  font.drawStringWithShadow(text, 0, 0, COLORS[color]);
+                  if (opts.containsKey("Mostrar rotulo") && !is("Mostrar rotulo") && text.indexOf(": ") >= 0) {
+                      text = text.substring(text.indexOf(": ") + 2);
+                  }
+                  if (is("Colchetes")) text = "[" + text + "]";
+                  if (background) Gui.drawRect(-2, -2, font.getStringWidth(text) + 2, 10, (int) (o("Opacidade do fundo %") * 2.55F) << 24);
+                  if (opts.containsKey("Sombra") && !is("Sombra")) font.drawString(text, 0, 0, COLORS[color]);
+                  else font.drawStringWithShadow(text, 0, 0, COLORS[color]);
                   GlStateManager.popMatrix();
               }
 
@@ -2846,6 +3267,11 @@ jobs:
 
               public void register(Module module, boolean enabledByDefault) {
                   modules.add(module);
+                  Options.define(module);
+                  for (Opt opt : module.opts.values()) {
+                      opt.value = (float) config.get(module.name, "o:" + opt.name, (double) opt.def).getDouble();
+                      opt.value = Math.max(opt.min, Math.min(opt.max, opt.value));
+                  }
                   module.key = config.get(module.name, "key", module.key).getInt();
                   module.value = (float) config.get(module.name, "value", (double) module.value).getDouble();
                   module.hudX = config.get(module.name, "x", -1).getInt();
@@ -2887,6 +3313,7 @@ jobs:
               public void save(Module m) {
                   config.get(m.name, "key", 0).set(m.key);
                   config.get(m.name, "value", 0.0).set((double) m.value);
+                  for (Opt opt : m.opts.values()) config.get(m.name, "o:" + opt.name, (double) opt.def).set((double) opt.value);
                   config.get(m.name, "x", -1).set(m.hudX);
                   config.get(m.name, "y", -1).set(m.hudY);
                   config.get(m.name, "color", 0).set(m.color);
@@ -3010,7 +3437,12 @@ jobs:
                   Background.particles(width, height);
                   int x = width / 2 - 155, y = height / 2 - 117;
                   UI.panel(x, y, 310, 234);
-                  UI.text("BEDLAY PERFORMANCE MONITOR", x + 10, y + 7, 0.9F, UI.ACCENT);
+                  UI.text("BEDLAYON MONITOR", x + 10, y + 7, 0.9F, UI.ACCENT);
+                  float slow = sorted[sorted.length - 1];
+                  UI.text("Minimo: " + (slow > 0 ? Math.round(1000F / slow) : 0) + " FPS  |  Frame: "
+                          + Math.round(manager.frames[(manager.frame + manager.frames.length - 1) % manager.frames.length])
+                          + " ms  |  Perfil: " + manager.config.get("ui", "perfil", "").getString(),
+                          x + 126, y + 8, 0.55F, UI.MUTED);
                   card(x + 10, y + 19, "FPS ATUAL", String.valueOf(Minecraft.getDebugFPS()));
                   card(x + 108, y + 19, "FPS MEDIO", String.valueOf(Math.round(avg)));
                   card(x + 206, y + 19, "1% LOW", String.valueOf(Math.round(low)));
@@ -3043,6 +3475,121 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Opt.java <<'FIM'
+          package com.client.pvp;
+
+          /** Uma configuracao de um mod. type: 0 slider, 1 sim/nao, 2 lista, 3 tecla. */
+          public final class Opt {
+              public final String name;
+              public final int type;
+              public final float min, max, def;
+              public final String[] choices;
+              public float value;
+
+              Opt(String name, int type, float min, float max, float def, String[] choices) {
+                  this.name = name; this.type = type; this.min = min; this.max = max;
+                  this.def = def; this.value = def; this.choices = choices;
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Options.java <<'FIM'
+          package com.client.pvp;
+
+          /** As opcoes proprias de cada mod, todas lidas pelo codigo do mod. */
+          public final class Options {
+              private static void s(Module m, String n, float min, float max, float def) {
+                  m.opts.put(n, new Opt(n, 0, min, max, def, null));
+              }
+
+              private static void f(Module m, String n, boolean def) {
+                  m.opts.put(n, new Opt(n, 1, 0, 1, def ? 1 : 0, null));
+              }
+
+              private static void c(Module m, String n, int def, String... list) {
+                  m.opts.put(n, new Opt(n, 2, 0, list.length - 1, def, list));
+              }
+
+              private static void k(Module m, String n, int def) {
+                  m.opts.put(n, new Opt(n, 3, 0, 255, def, null));
+              }
+
+              public static void define(Module m) {
+                  String n = m.name;
+                  if (n.equals("CPS")) c(m, "Botoes", 0, "Os dois", "Esquerdo", "Direito");
+                  if (n.equals("Coordenadas")) { f(m, "Mostrar altura Y", true); f(m, "Mostrar chunk", false); }
+                  if (n.equals("Direcao")) f(m, "Mostrar graus", false);
+                  if (n.equals("Relogio")) { f(m, "Segundos", false); f(m, "Formato 12h", false); }
+                  if (n.equals("Keystrokes")) { f(m, "Tecla de pulo", true); f(m, "Tecla shift", false); f(m, "Botoes do mouse", false); }
+                  if (n.equals("Armadura")) c(m, "Formato", 0, "Numeros", "Porcentagem");
+                  if (n.equals("Pocoes")) f(m, "Mostrar duracao", true);
+                  if (n.equals("Memoria")) c(m, "Formato", 0, "MB", "Porcentagem");
+                  if (n.equals("ToggleSprint")) f(m, "So andando para frente", false);
+                  if (n.equals("ToggleSneak")) f(m, "Pausar no ar", false);
+                  if (n.equals("Zoom (tecla C)")) { s(m, "Campo de visao", 10, 60, 30); f(m, "Suave", true); k(m, "Segurar", 46); }
+                  if (n.equals("Fullbright")) s(m, "Brilho %", 100, 1500, 1000);
+                  if (n.equals("FOV Changer")) s(m, "Campo de visao", 30, 120, 100);
+                  if (n.equals("Crosshair")) { s(m, "Comprimento", 1, 10, 4); s(m, "Espaco", 0, 8, 2); f(m, "Ponto central", false); }
+                  if (n.equals("Block Overlay") || n.equals("Chunk Borders") || n.equals("Hit Color")) s(m, "Espessura", 1, 6, 2);
+                  if (n.equals("Particles")) c(m, "Nivel", 1, "Reduzidas", "Minimas");
+                  if (n.equals("MiniMap")) { s(m, "Tamanho %", 50, 200, 100); c(m, "Canto", 0, "Direita", "Esquerda"); s(m, "Atualizar (s)", 1, 5, 1); }
+                  if (n.equals("Waypoints")) { k(m, "Marcar local", 48); f(m, "Mostrar distancia", true); }
+                  if (n.equals("AutoText")) { k(m, "Tecla", 35); c(m, "Mensagem", 0, "gl hf", "gg", "boa partida"); }
+                  if (n.equals("AutoGG")) c(m, "Mensagem", 0, "gg", "GG", "gg wp");
+                  if (n.equals("AutoTip")) s(m, "Intervalo (min)", 5, 60, 15);
+                  if (n.equals("Combo Counter")) s(m, "Zerar apos (s)", 1, 5, 2);
+                  if (n.equals("Reach Display")) c(m, "Casas decimais", 1, "0", "1", "2");
+                  if (n.equals("MLG Cobweb")) s(m, "Altura da queda", 2, 10, 3);
+                  if (n.equals("Item Info")) s(m, "Linhas", 1, 6, 4);
+                  if (n.equals("TNT Timer")) s(m, "Raio (blocos)", 4, 32, 16);
+                  if (n.equals("NickHider")) c(m, "Mostrar como", 0, "Voce", "Player", "Eu");
+                  if (n.equals("Alerta de Vida")) s(m, "Avisar com vida", 2, 16, 6);
+                  if (n.equals("Alerta de Quebra")) s(m, "Avisar com %", 2, 40, 10);
+                  if (n.equals("Shinypots")) s(m, "Espessura", 1, 3, 1);
+                  if (n.equals("ItemPhysic")) s(m, "Tamanho %", 50, 150, 100);
+                  if (n.equals("Scoreboard")) { s(m, "Fundo %", 0, 100, 35); f(m, "Sombra", false); f(m, "Mostrar numeros", true); }
+                  if (n.equals("TimeChanger")) {
+                      c(m, "Horario pronto", 0, "Manual", "Amanhecer", "Manha", "Meio-dia", "Tarde", "Por do sol", "Noite", "Meia-noite");
+                      s(m, "Hora", 0, 23, 12);
+                      s(m, "Minuto", 0, 59, 0);
+                  }
+                  if (n.equals("Perspective")) { k(m, "Segurar", 47); s(m, "Sensibilidade %", 50, 200, 100); s(m, "Suavidade %", 0, 90, 0); f(m, "Inverter vertical", false); }
+                  if (n.equals("Hide Armor")) { f(m, "Capacete", true); f(m, "Peitoral", true); f(m, "Calcas", true); f(m, "Botas", true); f(m, "Outros jogadores", false); }
+                  if (n.equals("Saturation")) s(m, "Saturacao %", 0, 200, 100);
+                  if (n.equals("MotionBlur")) { s(m, "Persistencia %", 10, 85, 45); c(m, "Modo", 1, "Leve", "Avancado"); }
+                  if (n.equals("Fog")) {
+                      c(m, "Estilo", 0, "Suave", "Densa", "Realista", "Cinematica", "Personalizada");
+                      c(m, "Cor", 1, "Branco", "Azul", "Vermelho", "Roxo", "Verde", "Rosa", "Cinza", "Preto", "Dourado", "RGB");
+                      s(m, "R", 0, 255, 120); s(m, "G", 0, 255, 170); s(m, "B", 0, 255, 255);
+                      s(m, "Intensidade %", 0, 100, 80);
+                      s(m, "Inicio (blocos)", 0, 96, 24);
+                      s(m, "Fim (blocos)", 16, 192, 96);
+                      s(m, "Densidade %", 1, 100, 20);
+                      s(m, "Transicao %", 1, 100, 15);
+                  }
+                  if (n.equals("Itens Proximos") || n.equals("Orbs Proximos")) s(m, "Alcance %", 25, 100, 25);
+                  if (n.equals("Mobs Proximos")) s(m, "Distancia", 16, 64, 32);
+                  if (n.equals("Nomes Distantes")) s(m, "Distancia", 8, 48, 24);
+                  if (n.equals("Entity Culling")) s(m, "Ignorar ate (blocos)", 8, 32, 12);
+                  if (n.equals("Limite de Particulas")) s(m, "Maximo por instante", 5, 100, 30);
+                  if (n.equals("Particulas Distantes")) s(m, "Distancia", 8, 48, 16);
+                  if (n.equals("FPS em Segundo Plano")) s(m, "FPS fora do jogo", 5, 30, 12);
+                  if (n.equals("Anti-Lag")) { s(m, "Agir abaixo de FPS", 20, 45, 30); s(m, "Devolver acima de FPS", 40, 90, 50); }
+                  if (n.equals("Classic Animations")) {
+                      f(m, "Bloqueio 1.7", true); f(m, "Arco 1.7", true); f(m, "Comida 1.7", true); f(m, "Pocoes 1.7", true);
+                      f(m, "Aplicar em espadas", true); f(m, "Aplicar em ferramentas", true); f(m, "Aplicar em outros itens", true);
+                      s(m, "Intensidade do golpe %", 50, 150, 100);
+                      s(m, "Escala %", 50, 150, 100);
+                      s(m, "Posicao X", -50, 50, 0); s(m, "Posicao Y", -50, 50, 0); s(m, "Posicao Z", -50, 50, 0);
+                  }
+                  if (m.isHud()) {
+                      f(m, "Sombra", true);
+                      f(m, "Mostrar rotulo", true);
+                      f(m, "Colchetes", false);
+                      s(m, "Opacidade do fundo %", 10, 100, 55);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/PerformanceGui.java <<'FIM'
           package com.client.pvp;
 
@@ -3051,7 +3598,7 @@ jobs:
           import net.minecraft.client.gui.GuiScreen;
 
           public class PerformanceGui extends GuiScreen {
-              private static final String[] PRESETS = {"FPS MAX", "PVP", "BALANCED", "DEFAULT"};
+              private static final String[] PRESETS = {"POTATO", "EXTREME", "PVP", "BALANCE", "PADRAO"};
               private final GuiScreen parent;
               private final ModuleManager manager;
               private int x, y;
@@ -3098,7 +3645,7 @@ jobs:
                       int h = (int) Math.min(30, ms * 0.6F);
                       drawRect(x + 14 + i * 2, y + 96 - h, x + 15 + i * 2, y + 96, ms > 33 ? 0xFFFF5555 : UI.ACCENT);
                   }
-                  for (int i = 0; i < 4; i++) UI.button(PRESETS[i], x + 10 + i * 71, y + 104, 68, 20, mx, my);
+                  for (int i = 0; i < 5; i++) UI.button(PRESETS[i], x + 10 + i * 56, y + 104, 54, 20, mx, my);
                   String[] rows = rows();
                   for (int i = 0; i < 4; i++) UI.button(rows[i], x + 10 + (i % 2) * 141, y + 132 + (i / 2) * 24, 139, 20, mx, my);
                   UI.button("Cada opcao", x + 10, y + 190, 92, 22, mx, my);
@@ -3111,28 +3658,39 @@ jobs:
                   if (m.isEnabled() != value) manager.toggle(m);
               }
 
+              /** 0 potato, 1 extreme, 2 pvp, 3 equilibrado, 4 padrao */
               private void preset(int i) {
                   for (String n : Fps.NAMES) set(n, false);
                   set(Fps.EXTRA, i == 0);
+                  set("Sem Vegetacao", i == 0);
+                  set("Sem Animacao de Blocos", i <= 1);
                   if (i == 0) for (String n : Fps.NAMES) set(n, true);
-                  String[] pvp = {"Part. Blocos", "Part. Fumaca e Fogo", "Part. Explosoes", "Itens Proximos",
-                          "Sem Fogo na Tela", "Limite de Particulas", "Sem Sombras", "Orbs Proximos"};
-                  if (i == 1) for (String n : pvp) set(n, true);
-                  if (i == 2) {
-                      set("Part. Blocos", true);
-                      set("Part. Fumaca e Fogo", true);
-                      set("Itens Proximos", true);
-                  }
-                  mc.gameSettings.fancyGraphics = i == 3;
-                  mc.gameSettings.clouds = i <= 1 ? 0 : i == 2 ? 1 : 2;
+                  String[] extreme = {"Part. Blocos", "Part. Fumaca e Fogo", "Part. Explosoes", "Part. Agua", "Itens Proximos",
+                          "Orbs Proximos", "Limite de Particulas", "Particulas Distantes", "Sem Sombras", "Sem Fogo na Tela"};
+                  String[] pvp = {"Part. Fumaca e Fogo", "Itens Proximos", "Orbs Proximos", "Limite de Particulas",
+                          "Sem Sombras", "Sem Fogo na Tela"};
+                  if (i == 1) for (String n : extreme) set(n, true);
+                  if (i == 2) for (String n : pvp) set(n, true);
+                  if (i == 3) set("Itens Proximos", true);
+                  mc.gameSettings.fancyGraphics = i == 4;
+                  mc.gameSettings.clouds = i <= 2 ? 0 : i == 3 ? 1 : 2;
+                  mc.gameSettings.ambientOcclusion = i <= 2 ? 0 : i == 3 ? 1 : 2;
+                  mc.gameSettings.renderDistanceChunks = i == 0 ? 4 : i == 1 ? 6 : i == 4 ? 12 : 8;
+                  mc.gameSettings.particleSetting = i == 0 ? 2 : i <= 2 ? 1 : 0;
+                  if (i < 4) mc.gameSettings.enableVsync = false;
+                  manager.cosmetics.particles = i >= 3;
+                  manager.cosmetics.animations = i != 0;
+                  manager.cosmetics.save();
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
                   if (button != 0) return;
-                  for (int i = 0; i < 4; i++) {
-                      if (UI.over(mx, my, x + 10 + i * 71, y + 104, 68, 20)) {
+                  for (int i = 0; i < 5; i++) {
+                      if (UI.over(mx, my, x + 10 + i * 56, y + 104, 54, 20)) {
                           preset(i);
+                          manager.config.get("ui", "perfil", "").set(PRESETS[i]);
+                          manager.config.save();
                           apply(true);
                       }
                   }
@@ -3155,6 +3713,127 @@ jobs:
               private void apply(boolean reload) {
                   mc.gameSettings.saveOptions();
                   if (reload && mc.theWorld != null) mc.renderGlobal.loadRenderers();
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/PostEffects.java <<'FIM'
+          package com.client.pvp;
+
+          import java.nio.ByteBuffer;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.ScaledResolution;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraftforge.client.event.RenderGameOverlayEvent;
+          import net.minecraftforge.fml.common.eventhandler.EventPriority;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import org.lwjgl.opengl.GL11;
+          import org.lwjgl.opengl.GL20;
+
+          /** Saturacao e motion blur: copia o quadro do mundo e redesenha por cima, antes do HUD. */
+          public class PostEffects {
+              private final ModuleManager manager;
+              private int frame, history, width, height, program, location, count;
+              private boolean failed, hasHistory;
+
+              public PostEffects(ModuleManager manager) {
+                  this.manager = manager;
+              }
+
+              private int texture(int w, int h) {
+                  int id = GL11.glGenTextures();
+                  GlStateManager.bindTexture(id);
+                  GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+                  GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+                  GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGB, w, h, 0, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                  return id;
+              }
+
+              private void copy(int id) {
+                  GlStateManager.bindTexture(id);
+                  GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+              }
+
+              private void quad(ScaledResolution r, float alpha) {
+                  int w = r.getScaledWidth(), h = r.getScaledHeight();
+                  GlStateManager.color(1, 1, 1, alpha);
+                  GL11.glBegin(GL11.GL_QUADS);
+                  GL11.glTexCoord2f(0, 0); GL11.glVertex2f(0, h);
+                  GL11.glTexCoord2f(1, 0); GL11.glVertex2f(w, h);
+                  GL11.glTexCoord2f(1, 1); GL11.glVertex2f(w, 0);
+                  GL11.glTexCoord2f(0, 1); GL11.glVertex2f(0, 0);
+                  GL11.glEnd();
+              }
+
+              private int shader(int type, String source) {
+                  int id = GL20.glCreateShader(type);
+                  GL20.glShaderSource(id, source);
+                  GL20.glCompileShader(id);
+                  return id;
+              }
+
+              private void build() {
+                  program = GL20.glCreateProgram();
+                  GL20.glAttachShader(program, shader(GL20.GL_VERTEX_SHADER,
+                          "#version 110\nvarying vec2 uv; void main(){ uv = gl_MultiTexCoord0.xy; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }"));
+                  GL20.glAttachShader(program, shader(GL20.GL_FRAGMENT_SHADER,
+                          "#version 110\nuniform sampler2D tex; uniform float amount; varying vec2 uv; void main(){ vec3 c = texture2D(tex, uv).rgb; float g = dot(c, vec3(0.299, 0.587, 0.114)); gl_FragColor = vec4(clamp(mix(vec3(g), c, amount), 0.0, 1.0), 1.0); }"));
+                  GL20.glLinkProgram(program);
+                  if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) throw new IllegalStateException("shader");
+                  location = GL20.glGetUniformLocation(program, "amount");
+              }
+
+              @SubscribeEvent(priority = EventPriority.HIGHEST)
+              public void onOverlay(RenderGameOverlayEvent.Pre e) {
+                  if (e.type != RenderGameOverlayEvent.ElementType.ALL || failed) return;
+                  Module sat = manager.find("Saturation"), blur = manager.find("MotionBlur");
+                  boolean doSat = sat.isEnabled() && Math.round(sat.o("Saturacao %")) != 100;
+                  if (!doSat && !blur.isEnabled()) {
+                      hasHistory = false;
+                      return;
+                  }
+                  Minecraft mc = Minecraft.getMinecraft();
+                  try {
+                      if (width != mc.displayWidth || height != mc.displayHeight) {
+                          if (frame != 0) { GlStateManager.deleteTexture(frame); GlStateManager.deleteTexture(history); }
+                          width = mc.displayWidth;
+                          height = mc.displayHeight;
+                          frame = texture(width, height);
+                          history = texture(width, height);
+                          hasHistory = false;
+                      }
+                      mc.entityRenderer.setupOverlayRendering();
+                      GlStateManager.disableAlpha();
+                      GlStateManager.disableDepth();
+                      GlStateManager.enableTexture2D();
+                      if (doSat) {
+                          if (program == 0) build();
+                          copy(frame);
+                          GL20.glUseProgram(program);
+                          GL20.glUniform1f(location, sat.o("Saturacao %") / 100F);
+                          GlStateManager.disableBlend();
+                          quad(e.resolution, 1F);
+                          GL20.glUseProgram(0);
+                      }
+                      if (blur.isEnabled()) {
+                          if (hasHistory) {
+                              GlStateManager.enableBlend();
+                              GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+                              GlStateManager.bindTexture(history);
+                              quad(e.resolution, blur.o("Persistencia %") / 100F);
+                          }
+                          // modo leve: atualiza o rastro em quadros alternados
+                          if (blur.o("Modo") > 0.5F || (++count & 1) == 0 || !hasHistory) copy(history);
+                          hasHistory = true;
+                      }
+                      GlStateManager.color(1, 1, 1, 1);
+                      GlStateManager.enableAlpha();
+                      GlStateManager.enableDepth();
+                      GlStateManager.enableBlend();
+                  } catch (Throwable t) {
+                      failed = true;
+                      GL20.glUseProgram(0);
+                      System.out.println("[Bedlayon] efeitos de tela indisponiveis: " + t);
+                  }
               }
           }
           FIM
@@ -3314,23 +3993,23 @@ jobs:
                   lastY = hudY < 0 ? (res.getScaledHeight() - lastH) / 2 : hudY;
 
                   int text = 0xFF000000 | COLORS[color];
-                  int alpha = (int) (value * 2.55F) << 24;
+                  int alpha = (int) (o("Fundo %") * 2.55F) << 24;
                   GlStateManager.pushMatrix();
                   GlStateManager.translate(lastX, lastY, 0);
                   GlStateManager.scale(scale, scale, 1);
                   GlStateManager.enableBlend();
-                  if (value > 0) Gui.drawRect(0, 0, w, h, alpha);
+                  if (o("Fundo %") > 0) Gui.drawRect(0, 0, w, h, alpha);
                   line(font, title, (w - font.getStringWidth(title)) / 2, 2, text);
                   for (int i = 0; i < names.size(); i++) {
                       int y = 2 + (i + 1) * font.FONT_HEIGHT;
                       line(font, names.get(i), 3, y, text);
-                      line(font, points.get(i), w - 2 - font.getStringWidth(points.get(i)), y, 0xFFFF5555);
+                      if (is("Mostrar numeros")) line(font, points.get(i), w - 2 - font.getStringWidth(points.get(i)), y, 0xFFFF5555);
                   }
                   GlStateManager.popMatrix();
               }
 
               private void line(FontRenderer font, String s, int x, int y, int c) {
-                  if (background) font.drawStringWithShadow(s, x, y, c);
+                  if (is("Sombra")) font.drawStringWithShadow(s, x, y, c);
                   else font.drawString(s, x, y, c);
               }
           }
@@ -3339,232 +4018,203 @@ jobs:
           package com.client.pvp;
 
           import java.io.IOException;
+          import java.util.ArrayList;
+          import java.util.List;
           import net.minecraft.client.gui.GuiScreen;
           import org.lwjgl.input.Keyboard;
+          import org.lwjgl.input.Mouse;
 
+          /** Painel proprio de cada mod: linhas rolaveis montadas a partir das opcoes dele. */
           public class SettingsGui extends GuiScreen {
               private final ModuleManager manager;
               private final Module module;
-              private boolean waiting, sliding;
               private final long opened = System.currentTimeMillis();
-              private int drag;
-              private static final String[] PRESETS = {"Amanhecer", "Manha", "Meio-dia", "Tarde", "Por do sol", "Noite", "Meia-noite"};
-              private static final int[] TIMES = {360, 540, 720, 900, 1080, 1260, 0};
-              private int x, y;
+              private final List<Object> rows = new ArrayList<Object>();
+              private Opt dragging, waiting;
+              private boolean waitingToggleKey, dragSize, scrolling;
+              private int x, y, h, lastY;
+              private float scroll;
 
               public SettingsGui(ModuleManager manager, Module module) {
                   this.manager = manager;
                   this.module = module;
               }
 
-              private boolean visual() {
-                  return module.isHud() || module.name.equals("Scoreboard") || module.name.equals("Crosshair") || module.name.equals("Hit Color");
+              private boolean colored() {
+                  String n = module.name;
+                  return module.isHud() || n.equals("Crosshair") || n.equals("Scoreboard") || n.equals("Hit Color")
+                          || n.equals("Block Overlay") || n.equals("Chunk Borders");
               }
 
               @Override
               public void initGui() {
-                  x = width / 2 - 110;
-                  y = height / 2 - 100;
+                  h = Math.min(height - 12, 210);
+                  x = width / 2 - 115;
+                  y = (height - h) / 2;
+                  rows.clear();
+                  rows.add("on");
+                  rows.add("key");
+                  if (colored()) rows.add("color");
+                  if (module.isHud() || module.name.equals("Scoreboard") || module.name.equals("Crosshair")) rows.add("size");
+                  if (module.isHud()) { rows.add("bg"); rows.add("pos"); }
+                  if (module instanceof ChatMod) rows.add("chat");
+                  rows.addAll(module.opts.values());
+              }
+
+              private int viewH() { return h - 58; }
+              private int maxScroll() { return Math.max(0, rows.size() * 17 - viewH()); }
+
+              private void bar(int by, float part) {
+                  drawRect(x + 118, by + 4, x + 208, by + 7, 0xFF3A4655);
+                  drawRect(x + 118, by + 4, x + 118 + (int) (part * 90), by + 7, UI.ACCENT);
+                  UI.round(x + 114 + (int) (part * 90), by, 8, 11, UI.WHITE);
+              }
+
+              private void label(String s, int by) {
+                  float size = Math.min(0.75F, 100F / Math.max(1, fontRendererObj.getStringWidth(s)));
+                  UI.text(s, x + 10, by + 3, size, UI.WHITE);
               }
 
               @Override
               public void drawScreen(int mx, int my, float t) {
                   float in = UI.fade(opened);
+                  drawRect(0, 0, width, height, 0x30000000);
                   net.minecraft.client.renderer.GlStateManager.pushMatrix();
-                  net.minecraft.client.renderer.GlStateManager.translate(0, (1F - in) * 16F, 0);
-                  drawRect(0, 0, width, height, 0xA0000000);
-                  UI.panel(x, y, 220, 200);
-                  Icons.draw(module.name, x + 10, y + 8, 22, Theme.accent);
-                  UI.text(module.name, x + 38, y + 10, 1F, UI.WHITE);
+                  net.minecraft.client.renderer.GlStateManager.translate(0, (1F - in) * 14F, 0);
+                  UI.panel(x, y, 230, h);
+                  Icons.draw(module.name, x + 8, y + 6, 18, Theme.accent);
+                  UI.text(module.name, x + 32, y + 7, 0.9F, UI.WHITE);
                   Icons.Info info = Icons.ALL.get(module.name);
-                  if (info != null) UI.text(info.desc, x + 38, y + 22, 0.7F, UI.MUTED);
-                  row("Ativado", 40);
-                  UI.toggle(x + 188, y + 40, module.isEnabled());
-                  row("Atalho", 58);
-                  UI.button(waiting ? "aperte..." : module.key == 0 ? "nenhum" : Keyboard.getKeyName(module.key),
-                          x + 140, y + 54, 70, 15, mx, my);
-                  if (visual()) {
-                      row("Cor", 78);
-                      for (int i = 0; i < Module.COLORS.length; i++) {
-                          int sx = x + 100 + i * 18;
-                          if (module.color == i) UI.round(sx - 2, y + 74, 16, 16, UI.WHITE);
-                          UI.round(sx, y + 76, 12, 12, 0xFF000000 | Module.COLORS[i]);
+                  if (info != null) UI.text(info.desc, x + 32, y + 18, 0.6F, UI.MUTED);
+                  for (int i = 0; i < rows.size(); i++) {
+                      int ry = y + 30 + i * 17 - (int) scroll;
+                      if (ry < y + 28 || ry + 14 > y + 30 + viewH()) continue;
+                      Object r = rows.get(i);
+                      if (r.equals("on")) { label("Ativado", ry); UI.toggle(x + 196, ry + 1, module.isEnabled()); }
+                      else if (r.equals("key")) {
+                          label("Atalho ligar/desligar", ry);
+                          UI.button(waitingToggleKey ? "aperte..." : module.key == 0 ? "nenhum" : Keyboard.getKeyName(module.key),
+                                  x + 150, ry, 68, 14, mx, my);
+                      } else if (r.equals("color")) {
+                          label("Cor", ry);
+                          for (int c = 0; c < Module.COLORS.length; c++) {
+                              if (module.color == c) UI.round(x + 109 + c * 18, ry - 1, 15, 15, UI.WHITE);
+                              UI.round(x + 111 + c * 18, ry + 1, 11, 11, 0xFF000000 | Module.COLORS[c]);
+                          }
+                      } else if (r.equals("size")) {
+                          label("Tamanho " + Math.round(module.scale * 100) + "%", ry);
+                          bar(ry, (module.scale - 0.5F) / 1.5F);
+                      } else if (r.equals("bg")) { label("Fundo", ry); UI.toggle(x + 196, ry + 1, module.background); }
+                      else if (r.equals("pos")) { label("Posicao na tela", ry); UI.button("Restaurar", x + 150, ry, 68, 14, mx, my); }
+                      else if (r.equals("chat")) UI.button("Abrir Chat Editor", x + 40, ry, 150, 14, mx, my);
+                      else {
+                          Opt o = (Opt) r;
+                          if (o.type == 0) {
+                              label(o.name + ": " + Math.round(o.value), ry);
+                              bar(ry, (o.value - o.min) / (o.max - o.min));
+                          } else if (o.type == 1) {
+                              label(o.name, ry);
+                              UI.toggle(x + 196, ry + 1, o.value > 0.5F);
+                          } else {
+                              label(o.name, ry);
+                              String text = o.type == 2 ? o.choices[(int) o.value]
+                                      : waiting == o ? "aperte..." : Keyboard.getKeyName((int) o.value);
+                              UI.button(text, x + 130, ry, 88, 14, mx, my);
+                          }
                       }
-                      row("Tamanho " + Math.round(module.scale * 100) + "%", 98);
-                      int knob = x + 110 + (int) ((module.scale - 0.5F) / 1.5F * 94);
-                      drawRect(x + 110, y + 100, x + 210, y + 103, 0xFF3A4655);
-                      drawRect(x + 110, y + 100, knob, y + 103, UI.ACCENT);
-                      UI.round(knob, y + 96, 8, 11, UI.WHITE);
                   }
-                  if (module.isHud()) {
-                      row("Fundo", 118);
-                      UI.toggle(x + 188, y + 118, module.background);
-                      UI.round(x + 10, y + 134, 200, 34, 0xFF0A1017);
-                      String sample = module.cached == null ? module.name : module.cached;
-                      UI.center(sample, x + 110, y + 147, Math.min(module.scale, 1.5F), 0xFF000000 | Module.COLORS[module.color]);
+                  if (maxScroll() > 0) {
+                      int size = Math.max(14, viewH() * viewH() / (viewH() + maxScroll()));
+                      UI.round(x + 224, y + 30 + (int) ((viewH() - size) * scroll / maxScroll()), 3, size, UI.ACCENT);
                   }
-                  if (module.name.equals("Saturation")) {
-                      row("Saturacao " + Math.round(module.value) + "%", 84);
-                      slider(y + 86, (module.value - 50) / 150F);
-                      UI.button("Padrao 100%", x + 60, y + 104, 100, 16, mx, my);
-                      UI.text("Nao funciona junto com MotionBlur.", x + 10, y + 130, 0.6F, UI.MUTED);
-                  }
-                  if (module.name.equals("TimeChanger")) {
-                      int t2 = (int) module.value;
-                      row("Hora " + t2 / 60, 74);
-                      slider(y + 76, (t2 / 60) / 23F);
-                      row("Minuto " + t2 % 60, 90);
-                      slider(y + 92, (t2 % 60) / 59F);
-                      UI.center(String.format("%02d:%02d", t2 / 60, t2 % 60), x + 110, y + 109, 1.3F, UI.ACCENT);
-                      UI.button("-30 min", x + 10, y + 106, 50, 15, mx, my);
-                      UI.button("+30 min", x + 160, y + 106, 50, 15, mx, my);
-                      for (int i = 0; i < 7; i++) {
-                          UI.button(PRESETS[i], x + 10 + (i % 4) * 51, y + 126 + (i / 4) * 17, 48, 15, mx, my);
-                      }
-                      UI.text("So visual. Desligue para voltar ao normal.", x + 10, y + 164, 0.6F, UI.MUTED);
-                  }
-                  if (module.name.equals("Scoreboard")) {
-                      row("Fundo " + Math.round(module.value) + "%", 118);
-                      slider(y + 118, module.value / 100F);
-                      row("Sombra no texto", 136);
-                      UI.toggle(x + 188, y + 136, module.background);
-                      UI.text("0% deixa so os textos. Mova em HUD > MC HUD.", x + 10, y + 156, 0.6F, UI.MUTED);
-                  }
-                  if (module instanceof ChatMod) UI.button("Abrir Chat Editor", x + 40, y + 100, 140, 22, mx, my);
-                  if (module instanceof Camera) {
-                      row("Segurar", 80);
-                      int hold = module.value < 1 ? Keyboard.KEY_V : (int) module.value;
-                      UI.button(drag == 9 ? "aperte..." : Keyboard.getKeyName(hold), x + 140, y + 78, 70, 15, mx, my);
-                      row("Sensib. " + Math.round(module.scale * 100) + "%", 100);
-                      slider(y + 102, (module.scale - 0.5F) / 1.5F);
-                      row("Inverter vertical", 120);
-                      UI.toggle(x + 188, y + 120, module.background);
-                  }
-                  if (module instanceof Mods6.HideArmor) {
-                      String[] parts = {"Botas", "Calcas", "Peitoral", "Capacete"};
-                      for (int i = 0; i < 4; i++) {
-                          row(parts[i], 80 + (3 - i) * 15);
-                          UI.toggle(x + 188, y + 80 + (3 - i) * 15, ((int) module.value & (1 << i)) != 0);
-                      }
-                      row("Outros jogadores tambem", 142);
-                      UI.toggle(x + 188, y + 142, module.background);
-                  }
-                  UI.button("Restaurar padrao", x + 10, y + 176, 96, 16, mx, my);
-                  UI.button("Voltar", x + 114, y + 176, 96, 16, mx, my);
+                  UI.button("Restaurar padrao", x + 10, y + h - 22, 102, 16, mx, my);
+                  UI.button("Voltar", x + 118, y + h - 22, 102, 16, mx, my);
                   net.minecraft.client.renderer.GlStateManager.popMatrix();
               }
 
-              private void row(String label, int dy) {
-                  UI.text(label, x + 10, y + dy + 2, 0.8F, UI.WHITE);
-              }
-
-              private void slider(int sy, float part) {
-                  int knob = x + 110 + (int) (part * 94);
-                  drawRect(x + 110, sy + 2, x + 210, sy + 5, 0xFF3A4655);
-                  drawRect(x + 110, sy + 2, knob, sy + 5, UI.ACCENT);
-                  UI.round(knob, sy - 2, 8, 11, UI.WHITE);
-              }
-
-              /** drag: 1 saturacao, 2 hora, 3 minuto */
-              private void dragValue(int mx) {
-                  float part = Math.max(0, Math.min(94, mx - x - 114)) / 94F;
-                  int t = (int) module.value;
-                  if (drag == 4) module.value = Math.round(part * 100);
-                  if (drag == 1) module.value = Math.round(50 + part * 150);
-                  if (drag == 2) module.value = Math.round(part * 23) * 60 + t % 60;
-                  if (drag == 3) module.value = t / 60 * 60 + Math.round(part * 59);
-              }
-
-              private void slide(int mx) {
-                  float v = 0.5F + Math.max(0, Math.min(100, mx - x - 110)) / 100F * 1.5F;
-                  module.scale = Math.round(v * 20) / 20F;
+              private void drag(int mx) {
+                  float part = Math.max(0, Math.min(90, mx - x - 118)) / 90F;
+                  if (dragging != null) dragging.value = Math.round(dragging.min + part * (dragging.max - dragging.min));
+                  if (dragSize) module.scale = Math.round((0.5F + part * 1.5F) * 20) / 20F;
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  if (UI.over(mx, my, x + 180, y + 38, 34, 15)) manager.toggle(module);
-                  if (UI.over(mx, my, x + 140, y + 54, 70, 15)) waiting = true;
-                  if (visual()) {
-                      for (int i = 0; i < Module.COLORS.length; i++) {
-                          if (UI.over(mx, my, x + 100 + i * 18, y + 74, 16, 16)) module.color = i;
-                      }
-                      if (UI.over(mx, my, x + 106, y + 94, 110, 15)) { sliding = true; slide(mx); }
-                  }
-                  if (module.name.equals("Saturation")) {
-                      if (UI.over(mx, my, x + 106, y + 82, 112, 14)) { drag = 1; dragValue(mx); }
-                      if (UI.over(mx, my, x + 60, y + 104, 100, 16)) module.value = 100;
-                  }
-                  if (module.name.equals("TimeChanger")) {
-                      if (UI.over(mx, my, x + 106, y + 73, 112, 14)) { drag = 2; dragValue(mx); }
-                      if (UI.over(mx, my, x + 106, y + 89, 112, 14)) { drag = 3; dragValue(mx); }
-                      if (UI.over(mx, my, x + 10, y + 106, 50, 15)) module.value = (module.value + 1410) % 1440;
-                      if (UI.over(mx, my, x + 160, y + 106, 50, 15)) module.value = (module.value + 30) % 1440;
-                      for (int i = 0; i < 7; i++) {
-                          if (UI.over(mx, my, x + 10 + (i % 4) * 51, y + 126 + (i / 4) * 17, 48, 15)) module.value = TIMES[i];
-                      }
-                  }
-                  if (module.name.equals("Scoreboard")) {
-                      if (UI.over(mx, my, x + 106, y + 115, 112, 13)) { drag = 4; dragValue(mx); }
-                      if (UI.over(mx, my, x + 180, y + 134, 34, 15)) module.background = !module.background;
-                  }
-                  if (module instanceof ChatMod && UI.over(mx, my, x + 40, y + 100, 140, 22)) {
-                      manager.save(module);
-                      mc.displayGuiScreen(new ChatEditorGui(manager, (ChatMod) module));
-                      return;
-                  }
-                  if (module instanceof Camera) {
-                      if (UI.over(mx, my, x + 140, y + 78, 70, 15)) drag = 9;
-                      if (UI.over(mx, my, x + 106, y + 98, 112, 14)) { sliding = true; slide(mx); }
-                      if (UI.over(mx, my, x + 180, y + 118, 34, 15)) module.background = !module.background;
-                  }
-                  if (module instanceof Mods6.HideArmor) {
-                      for (int i = 0; i < 4; i++) {
-                          if (UI.over(mx, my, x + 180, y + 78 + (3 - i) * 15, 34, 15)) module.value = (int) module.value ^ (1 << i);
-                      }
-                      if (UI.over(mx, my, x + 180, y + 140, 34, 15)) module.background = !module.background;
-                  }
-                  if (module.isHud() && UI.over(mx, my, x + 180, y + 116, 34, 15)) module.background = !module.background;
-                  if (UI.over(mx, my, x + 10, y + 176, 96, 16)) {
-                      module.color = 0;
+                  if (UI.over(mx, my, x + 10, y + h - 22, 102, 16)) {
+                      module.color = module.name.equals("Hit Color") ? 4 : 0;
                       module.scale = 1F;
                       module.background = false;
-                      if (module.name.equals("Scoreboard")) module.value = 35;
-                      if (module instanceof Camera) module.value = Keyboard.KEY_V;
-                      if (module instanceof Mods6.HideArmor) module.value = 15;
                       module.key = 0;
-                      if (module.name.equals("Saturation")) module.value = 100;
-                      if (module.name.equals("TimeChanger")) module.value = 720;
                       module.hudX = module.hudY = -1;
+                      for (Opt o : module.opts.values()) o.value = o.def;
+                      manager.save(module);
+                      return;
                   }
-                  manager.save(module);
-                  if (UI.over(mx, my, x + 114, y + 176, 96, 16)) mc.displayGuiScreen(new MenuGui(manager));
+                  if (UI.over(mx, my, x + 118, y + h - 22, 102, 16)) {
+                      manager.save(module);
+                      mc.displayGuiScreen(new MenuGui(manager));
+                      return;
+                  }
+                  lastY = my;
+                  for (int i = 0; i < rows.size(); i++) {
+                      int ry = y + 30 + i * 17 - (int) scroll;
+                      if (ry < y + 28 || ry + 14 > y + 30 + viewH() || !UI.over(mx, my, x + 108, ry - 1, 114, 16)) continue;
+                      Object r = rows.get(i);
+                      if (r.equals("on")) manager.toggle(module);
+                      else if (r.equals("key")) waitingToggleKey = true;
+                      else if (r.equals("color")) {
+                          for (int c = 0; c < Module.COLORS.length; c++) if (UI.over(mx, my, x + 109 + c * 18, ry - 1, 17, 15)) module.color = c;
+                      } else if (r.equals("size")) { dragSize = true; drag(mx); }
+                      else if (r.equals("bg")) module.background = !module.background;
+                      else if (r.equals("pos")) module.hudX = module.hudY = -1;
+                      else if (r.equals("chat")) { mc.displayGuiScreen(new ChatEditorGui(manager, (ChatMod) module)); return; }
+                      else {
+                          Opt o = (Opt) r;
+                          if (o.type == 0) { dragging = o; drag(mx); }
+                          else if (o.type == 1) o.value = o.value > 0.5F ? 0 : 1;
+                          else if (o.type == 2) o.value = ((int) o.value + (button == 1 ? o.choices.length - 1 : 1)) % o.choices.length;
+                          else waiting = o;
+                      }
+                      manager.save(module);
+                      return;
+                  }
+                  scrolling = true;
               }
 
               @Override
               protected void mouseClickMove(int mx, int my, int button, long time) {
-                  if (sliding) slide(mx);
-                  if (drag != 0 && drag != 9) dragValue(mx);
+                  if (dragging != null || dragSize) drag(mx);
+                  else if (scrolling) scroll = Math.max(0, Math.min(maxScroll(), scroll + lastY - my));
+                  lastY = my;
               }
 
               @Override
               protected void mouseReleased(int mx, int my, int state) {
-                  if (sliding || drag != 0) manager.save(module);
-                  if (drag != 9) drag = 0;
-                  sliding = false;
+                  if (dragging != null || dragSize) manager.save(module);
+                  dragging = null;
+                  dragSize = scrolling = false;
+              }
+
+              @Override
+              public void handleMouseInput() throws IOException {
+                  super.handleMouseInput();
+                  int wheel = Mouse.getEventDWheel();
+                  if (wheel != 0) scroll = Math.max(0, Math.min(maxScroll(), scroll + (wheel < 0 ? 34 : -34)));
               }
 
               @Override
               protected void keyTyped(char c, int key) throws IOException {
-                  if (drag == 9) {
-                      if (key != Keyboard.KEY_ESCAPE) module.value = key;
-                      drag = 0;
+                  if (waitingToggleKey) {
+                      module.key = key == 1 ? 0 : key;
+                      waitingToggleKey = false;
                       manager.save(module);
-                      return;
+                  } else if (waiting != null) {
+                      if (key != 1) waiting.value = key;
+                      waiting = null;
+                      manager.save(module);
+                  } else {
+                      super.keyTyped(c, key);
                   }
-                  if (!waiting) { super.keyTyped(c, key); return; }
-                  module.key = key == Keyboard.KEY_ESCAPE ? 0 : key;
-                  waiting = false;
-                  manager.save(module);
               }
 
               @Override
@@ -3839,7 +4489,7 @@ jobs:
                   float in = UI.fade(opened);
                   int cx = width / 2, lift = (int) ((1 - in) * 12);
                   Icons.cat(cx - 22, height / 2 - 66 - lift, 44);
-                  UI.center("BEDLAY CLIENT", cx, height / 2 - 16 - lift, 1F, UI.WHITE);
+                  UI.center("BEDLAYON", cx, height / 2 - 16 - lift, 1F, UI.WHITE);
                   for (int i = 0; i < 8; i++) {
                       int[] a = area(i);
                       boolean hover = UI.over(mx, my, a[0], a[1], a[2], a[3]);
@@ -3864,11 +4514,11 @@ jobs:
                       UI.text("Mudar conta (fecha o jogo)", 12, 41, 0.65F, UI.WHITE);
                       UI.text("Escolha a conta no launcher", 12, 51, 0.55F, UI.MUTED);
                   }
-                  UI.text("Bedlay Client 2.0  (1.8.9)", 6, height - 10, 0.6F, 0x90FFFFFF);
+                  UI.text("BEDLAYON DEFINITIVA 0.2  (1.8.9)", 6, height - 10, 0.6F, 0x90FFFFFF);
                   UI.shape(width - 68, height - 42, 62, 30, 3, 0x90101820, true, 0);
                   UI.shape(width - 68, height - 42, 62, 30, 3, 0x60000000 | Theme.accent, false, 2);
                   Icons.cat(width - 45, height - 41, 17);
-                  UI.center("BEDLAY CLIENT", width - 37, height - 20, 0.55F, UI.WHITE);
+                  UI.center("BEDLAYON", width - 37, height - 20, 0.55F, UI.WHITE);
                   UI.text("rtvzim10", width - 36, height - 10, 0.7F, UI.ACCENT);
                   UI.curtain(width, height, opened);
                   if (pending >= 0) {
@@ -4334,12 +4984,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Badlayon Client","version":"2.0","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Badlayon Client","version":"Definitiva-0.1","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 2.0/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = Definitiva-0.1/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
