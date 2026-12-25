@@ -396,7 +396,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlay Client", version = "1.9", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlay Client", version = "2.0", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -476,6 +476,9 @@ jobs:
                   manager.register(new Mods4.HitColor(), false);
                   Fps.register(manager);
                   MinecraftForge.EVENT_BUS.register(manager.vanilla);
+                  manager.register(new Vegetation.Option(), false);
+                  MinecraftForge.EVENT_BUS.register(manager.cosmetics);
+                  MinecraftForge.EVENT_BUS.register(new Vegetation(manager));
                   ClientRegistry.registerKeyBinding(menuKey);
                   MinecraftForge.EVENT_BUS.register(manager);
                   MinecraftForge.EVENT_BUS.register(this);
@@ -491,6 +494,469 @@ jobs:
                   if (menuKey.isPressed()) {
                       Minecraft.getMinecraft().displayGuiScreen(new MenuGui(manager));
                   }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Cosmetics.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.entity.EntityPlayerSP;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraftforge.client.event.RenderWorldLastEvent;
+          import net.minecraftforge.common.config.Configuration;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import org.lwjgl.opengl.GL11;
+
+          /** Chapeus, asas e capas desenhados por codigo. So voce ve, no seu personagem. */
+          public class Cosmetics {
+              public static final String[] TABS = {"Chapeus", "Asas", "Capas"};
+              public static final String[][] NAMES = {
+                  {"Coroa Real", "Mago", "Coroa de Gelo", "Demoniaco", "Celestial", "Galactico", "Dragao", "Neon", "Sombrio", "Cristal"},
+                  {"Anjo", "Demonio", "Dragao", "Fenix", "Gelo", "Galacticas", "Energia", "Sombrias", "Cristal", "Celestiais"},
+                  {"Real", "Fogo", "Gelo", "Galactica", "Celestial", "Demoniaca", "Neon", "Sombria", "Dragao", "Lendaria"}};
+              public static final String[][] DESC = {
+                  {"Ouro e faiscas", "Estrelas magicas", "Pontas congeladas", "Chifres em chamas", "Aureola brilhante",
+                   "Estrelas em orbita", "Chifres de energia", "Aneis coloridos", "Fumaca escura", "Cristais"},
+                  {"Penas brancas", "Membrana vermelha", "Grandes e escamosas", "Penas de fogo", "Penas congeladas",
+                   "Espaco profundo", "Luz azul", "Fumaca escura", "Reflexos", "Luz dourada"},
+                  {"Detalhes dourados", "Bordas em chamas", "Congelada", "Estrelas em movimento", "Brilho suave",
+                   "Detalhes vermelhos", "Linhas luminosas", "Misteriosa", "Escamas", "Cores que mudam"}};
+              // cor principal, cor secundaria
+              private static final int[][][] COLORS = {
+                  {{0xFFC93C, 0xFFF1A8}, {0x3B2E8C, 0xFFE066}, {0x8FE3FF, 0xFFFFFF}, {0x8B0F14, 0xFF6A00}, {0xFFE9A0, 0xFFFFFF},
+                   {0x2A1B5E, 0xC7A6FF}, {0x1F8F4E, 0x7CFFB2}, {0xFF2BD6, 0x22F0FF}, {0x18161C, 0x6B5B7B}, {0x55D6FF, 0xD9F8FF}},
+                  {{0xF5F5F5, 0xFFE27A}, {0x7A0A10, 0xFF5A1F}, {0x1E6B3A, 0x9BE06B}, {0xFF5A00, 0xFFD000}, {0x6FD3FF, 0xFFFFFF},
+                   {0x2B1466, 0xB58CFF}, {0x0A84FF, 0x8FF3FF}, {0x121016, 0x55486B}, {0x7FE9F0, 0xF0FFFF}, {0xFFF3C4, 0xFFFFFF}},
+                  {{0x5B1E8C, 0xFFC93C}, {0xA31500, 0xFF9A00}, {0x2D7FB8, 0xE8FBFF}, {0x12083A, 0xC9B6FF}, {0xF4EBD0, 0xFFD76A},
+                   {0x2A0305, 0xE0161E}, {0x0B0F1A, 0x22F0FF}, {0x0E0E12, 0x4A4458}, {0x14532D, 0x86D45A}, {0x151515, 0xFF4FD8}}};
+
+              public final int[] equipped = {-1, -1, -1};
+              public boolean particles = true, physics = true, animations = true;
+              private final Configuration config;
+
+              public Cosmetics(Configuration config) {
+                  this.config = config;
+                  for (int i = 0; i < 3; i++) {
+                      equipped[i] = Math.max(-1, Math.min(9, config.get("cosmeticos", TABS[i], -1).getInt()));
+                  }
+                  particles = config.get("cosmeticos", "particulas", true).getBoolean();
+                  physics = config.get("cosmeticos", "fisica", true).getBoolean();
+                  animations = config.get("cosmeticos", "animacoes", true).getBoolean();
+                  config.save();
+              }
+
+              public void save() {
+                  for (int i = 0; i < 3; i++) config.get("cosmeticos", TABS[i], -1).set(equipped[i]);
+                  config.get("cosmeticos", "particulas", true).set(particles);
+                  config.get("cosmeticos", "fisica", true).set(physics);
+                  config.get("cosmeticos", "animacoes", true).set(animations);
+                  config.save();
+              }
+
+              private double time() {
+                  return animations ? (System.currentTimeMillis() % 1000000L) / 1000.0 : 0;
+              }
+
+              private static float lerp(float a, float b, float t) {
+                  return a + (b - a) * t;
+              }
+
+              private static float angle(float a, float b, float t) {
+                  float d = (b - a) % 360F;
+                  if (d > 180F) d -= 360F;
+                  if (d < -180F) d += 360F;
+                  return a + d * t;
+              }
+
+              @SubscribeEvent
+              public void onWorld(RenderWorldLastEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  EntityPlayerSP p = mc.thePlayer;
+                  if (p == null || mc.gameSettings.thirdPersonView == 0 || p.isInvisible() || p.isPlayerSleeping()) return;
+                  if (equipped[0] < 0 && equipped[1] < 0 && equipped[2] < 0) return;
+                  float t = e.partialTicks;
+                  double x = p.lastTickPosX + (p.posX - p.lastTickPosX) * t - mc.getRenderManager().viewerPosX;
+                  double y = p.lastTickPosY + (p.posY - p.lastTickPosY) * t - mc.getRenderManager().viewerPosY;
+                  double z = p.lastTickPosZ + (p.posZ - p.lastTickPosZ) * t - mc.getRenderManager().viewerPosZ;
+                  float body = angle(p.prevRenderYawOffset, p.renderYawOffset, t);
+                  float head = angle(p.prevRotationYawHead, p.rotationYawHead, t);
+                  float pitch = lerp(p.prevRotationPitch, p.rotationPitch, t);
+                  double rad = Math.toRadians(body);
+                  float forward = (float) ((p.posX - p.prevPosX) * -Math.sin(rad) + (p.posZ - p.prevPosZ) * Math.cos(rad));
+                  float fall = (float) (p.onGround ? 0 : p.posY - p.prevPosY);
+                  float sneak = p.isSneaking() ? 0.2F : 0F;
+
+                  mc.entityRenderer.disableLightmap();
+                  begin();
+                  GlStateManager.pushMatrix();
+                  GlStateManager.translate(x, y, z);
+                  GlStateManager.rotate(-body, 0, 1, 0);
+                  if (equipped[2] >= 0) {
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate(0, 1.38F - sneak, -0.15F - sneak * 0.6F);
+                      cape(equipped[2], physics ? forward : 0, physics ? fall : 0);
+                      GlStateManager.popMatrix();
+                  }
+                  if (equipped[1] >= 0) {
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate(0, 1.22F - sneak, -0.2F - sneak * 0.6F);
+                      wings(equipped[1], Math.abs(forward) > 0.05F || fall != 0, fall);
+                      GlStateManager.popMatrix();
+                  }
+                  if (equipped[0] >= 0) {
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate(0, 1.4F - sneak, -sneak * 0.2F);
+                      GlStateManager.rotate(-(head - body), 0, 1, 0);
+                      GlStateManager.rotate(pitch, 1, 0, 0);
+                      GlStateManager.translate(0, 0.47F, 0);
+                      hat(equipped[0]);
+                      GlStateManager.popMatrix();
+                  }
+                  GlStateManager.popMatrix();
+                  end();
+              }
+
+              private void begin() {
+                  GlStateManager.disableTexture2D();
+                  GlStateManager.disableLighting();
+                  GlStateManager.disableCull();
+                  GlStateManager.enableBlend();
+                  GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+              }
+
+              private void end() {
+                  GlStateManager.disableBlend();
+                  GlStateManager.enableCull();
+                  GlStateManager.enableTexture2D();
+                  GlStateManager.resetColor();
+                  GlStateManager.color(1, 1, 1, 1);
+              }
+
+              /** Desenho para a tela de escolha (pixels). */
+              public void preview(int tab, int index, int x, int y, float scale) {
+                  begin();
+                  GlStateManager.enableDepth();
+                  GlStateManager.pushMatrix();
+                  GlStateManager.translate(x, y, 120);
+                  GlStateManager.scale(scale, -scale, scale * 0.2F);
+                  float spin = (float) (time() * 40 % 360);
+                  if (tab == 0) {
+                      GlStateManager.rotate(14, 1, 0, 0);
+                      GlStateManager.rotate(spin, 0, 1, 0);
+                      GlStateManager.translate(0, -0.18F, 0);
+                      hat(index);
+                  } else if (tab == 1) {
+                      GlStateManager.rotate((float) Math.sin(time()) * 20, 0, 1, 0);
+                      wings(index, false, 0);
+                  } else {
+                      GlStateManager.rotate((float) Math.sin(time()) * 25, 0, 1, 0);
+                      GlStateManager.translate(0, 0.5F, 0);
+                      cape(index, 0.02F, 0);
+                  }
+                  GlStateManager.popMatrix();
+                  GlStateManager.disableDepth();
+                  end();
+              }
+
+              private static void color(int c, float a) {
+                  GL11.glColor4f((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, a);
+              }
+
+              private static void v(double x, double y, double z) {
+                  GL11.glVertex3d(x, y, z);
+              }
+
+              private void sparks(int c, int shape, double radius, double height) {
+                  if (!particles) return;
+                  int count = Minecraft.getDebugFPS() < 30 ? 3 : 9;
+                  double t = time();
+                  GL11.glBegin(GL11.GL_QUADS);
+                  for (int i = 0; i < count; i++) {
+                      double life = (t * 0.6 + i / (double) count) % 1.0;
+                      double a = i * 2.39996 + (shape == 1 ? t * 2 : 0);
+                      double px = Math.cos(a) * radius, pz = Math.sin(a) * radius * 0.6;
+                      double py = shape == 1 ? Math.sin(a * 2) * 0.05 : life * height;
+                      double s = 0.018 * (1 - life * 0.5);
+                      color(c, (float) (1 - life));
+                      v(px - s, py, pz); v(px, py + s * 1.6, pz); v(px + s, py, pz); v(px, py - s * 1.6, pz);
+                  }
+                  GL11.glEnd();
+              }
+
+              private void ring(double r0, double r1, double y0, double y1, int c0, int c1, float alpha) {
+                  GL11.glBegin(GL11.GL_QUAD_STRIP);
+                  for (int i = 0; i <= 16; i++) {
+                      double a = i * Math.PI / 8;
+                      float shade = 0.75F + 0.25F * (float) Math.cos(a);
+                      GL11.glColor4f((c0 >> 16 & 255) / 255F * shade, (c0 >> 8 & 255) / 255F * shade, (c0 & 255) / 255F * shade, alpha);
+                      v(Math.cos(a) * r0, y0, Math.sin(a) * r0);
+                      color(c1, alpha);
+                      v(Math.cos(a) * r1, y1, Math.sin(a) * r1);
+                  }
+                  GL11.glEnd();
+              }
+
+              private void spikes(int count, double r, double base, double tip, double lean, int c0, int c1) {
+                  GL11.glBegin(GL11.GL_TRIANGLES);
+                  for (int i = 0; i < count; i++) {
+                      double a = i * Math.PI * 2 / count, w = Math.PI / count * 0.7;
+                      color(c0, 1);
+                      v(Math.cos(a - w) * r, base, Math.sin(a - w) * r);
+                      v(Math.cos(a + w) * r, base, Math.sin(a + w) * r);
+                      color(c1, 1);
+                      v(Math.cos(a) * r * lean, tip, Math.sin(a) * r * lean);
+                  }
+                  GL11.glEnd();
+              }
+
+              private void horn(int side, int c0, int c1) {
+                  GL11.glBegin(GL11.GL_TRIANGLES);
+                  for (int f = 0; f < 4; f++) {
+                      double a = f * Math.PI / 2, b = a + Math.PI / 2;
+                      color(f % 2 == 0 ? c0 : c0 >> 1 & 0x7F7F7F, 1);
+                      v(side * 0.15 + Math.cos(a) * 0.06, -0.02, Math.sin(a) * 0.06);
+                      v(side * 0.15 + Math.cos(b) * 0.06, -0.02, Math.sin(b) * 0.06);
+                      color(c1, 1);
+                      v(side * 0.34, 0.26, -0.04);
+                  }
+                  GL11.glEnd();
+              }
+
+              private void hat(int i) {
+                  int a = COLORS[0][i][0], b = COLORS[0][i][1];
+                  double t = time();
+                  switch (i) {
+                      case 0: // coroa
+                      case 2: // coroa de gelo
+                          ring(0.25, 0.26, 0, 0.09, a, b, 1);
+                          spikes(i == 0 ? 8 : 11, 0.26, 0.09, i == 0 ? 0.2 : 0.29, 1.05, a, b);
+                          sparks(b, 0, 0.3, 0.35);
+                          break;
+                      case 1: // mago
+                          ring(0.4, 0.24, 0, 0.02, a, a, 1);
+                          ring(0.24, 0.23, 0.02, 0.07, b, b, 1);
+                          ring(0.23, 0.0, 0.07, 0.62, a, a, 1);
+                          sparks(b, 0, 0.3, 0.65);
+                          break;
+                      case 3: // demonio
+                      case 6: // dragao
+                          horn(-1, a, b);
+                          horn(1, a, b);
+                          if (i == 6) spikes(5, 0.14, 0, 0.14, 0.4, a, b);
+                          sparks(b, 0, 0.26, 0.45);
+                          break;
+                      case 4: // aureola
+                          GlStateManager.translate(0, Math.sin(t * 2) * 0.02, 0);
+                          ring(0.25, 0.3, 0.17, 0.17, a, b, 1);
+                          ring(0.3, 0.34, 0.17, 0.17, a, a, 0.3F);
+                          sparks(b, 1, 0.3, 0.2);
+                          break;
+                      case 5: // galactico
+                          ring(0.26, 0.18, 0, 0.1, a, a, 1);
+                          ring(0.18, 0.0, 0.1, 0.16, a, b, 1);
+                          GlStateManager.translate(0, 0.2, 0);
+                          sparks(b, 1, 0.38, 0.1);
+                          break;
+                      case 7: // neon
+                          ring(0.26, 0.26, 0.02, 0.05, a, a, 1);
+                          ring(0.29, 0.29, 0.09, 0.12, b, b, 1);
+                          ring(0.26, 0.26, 0.16, 0.19, a, b, 0.8F);
+                          sparks(b, 1, 0.34, 0.2);
+                          break;
+                      case 8: // sombrio
+                          ring(0.42, 0.25, 0, 0.02, a, a, 1);
+                          ring(0.25, 0.21, 0.02, 0.26, a, a, 1);
+                          ring(0.21, 0.0, 0.26, 0.27, a, a, 1);
+                          ring(0.252, 0.245, 0.05, 0.09, b, b, 1);
+                          sparks(b, 0, 0.3, 0.55);
+                          break;
+                      default: // cristais
+                          spikes(6, 0.2, 0, 0.3, 1.25, a, b);
+                          spikes(3, 0.08, 0, 0.42, 0.7, a, b);
+                          sparks(b, 0, 0.3, 0.45);
+                          break;
+                  }
+              }
+
+              private void wings(int i, boolean moving, float fall) {
+                  int a = COLORS[1][i][0], b = COLORS[1][i][1];
+                  double t = time();
+                  double flap = Math.sin(t * (moving ? 7 : 2.2)) * (moving ? 22 : 10) + (fall < -0.1F ? 18 : fall > 0.1F ? -20 : 0);
+                  boolean membrane = i == 1 || i == 2 || i == 7;
+                  float size = i == 2 ? 1.25F : 1F;
+                  for (int side = -1; side <= 1; side += 2) {
+                      GlStateManager.pushMatrix();
+                      GlStateManager.scale(side * size, size, size);
+                      GlStateManager.translate(0.07, 0, 0);
+                      GlStateManager.rotate((float) (28 + flap), 0, 1, 0);
+                      if (membrane) {
+                          double[][] tips = {{0.55, 0.55}, {1.15, 0.38}, {0.98, -0.02}, {0.78, -0.34}, {0.44, -0.3}, {0.12, -0.45}};
+                          GL11.glBegin(GL11.GL_TRIANGLES);
+                          for (int k = 0; k + 1 < tips.length; k++) {
+                              color(a, 0.95F);
+                              v(0, 0.05, 0);
+                              color(k % 2 == 0 ? a : b, 0.85F);
+                              v(tips[k][0], tips[k][1], -0.02);
+                              v(tips[k + 1][0], tips[k + 1][1], -0.02);
+                          }
+                          GL11.glEnd();
+                          GL11.glLineWidth(3F);
+                          GL11.glBegin(GL11.GL_LINES);
+                          color(b, 1);
+                          for (int k = 0; k < 4; k++) { v(0, 0.05, 0.005); v(tips[k][0], tips[k][1], 0.005); }
+                          GL11.glEnd();
+                          GL11.glLineWidth(1F);
+                      } else {
+                          boolean sharp = i == 4 || i == 6 || i == 8;
+                          for (int layer = 0; layer < 2; layer++) {
+                              int feathers = layer == 0 ? 8 : 5;
+                              GL11.glBegin(GL11.GL_TRIANGLES);
+                              for (int k = 0; k < feathers; k++) {
+                                  double f = k / (double) (feathers - 1);
+                                  double baseX = f * 0.5, baseY = 0.1 + Math.sin(f * 2.2) * 0.22 - layer * 0.02;
+                                  double len = (layer == 0 ? 0.75 : 0.45) * (0.55 + f * 0.6);
+                                  double dir = -1.45 + f * 1.55;
+                                  double tx = baseX + Math.cos(dir) * len, ty = baseY + Math.sin(dir) * len;
+                                  double nx = -Math.sin(dir) * (sharp ? 0.045 : 0.075), ny = Math.cos(dir) * (sharp ? 0.045 : 0.075);
+                                  color(layer == 0 ? a : b, i == 6 ? 0.7F : 1F);
+                                  v(baseX - nx, baseY - ny, layer * 0.01);
+                                  v(baseX + nx, baseY + ny, layer * 0.01);
+                                  color(layer == 0 ? b : a, i == 6 || i == 8 ? 0.6F : 1F);
+                                  v(tx, ty, layer * 0.01);
+                              }
+                              GL11.glEnd();
+                          }
+                      }
+                      GlStateManager.translate(0.6, 0, 0);
+                      sparks(b, 0, 0.3, 0.4);
+                      GlStateManager.popMatrix();
+                  }
+              }
+
+              private void cape(int i, float forward, float fall) {
+                  int a = COLORS[2][i][0], b = COLORS[2][i][1];
+                  double t = time();
+                  if (i == 9) b = java.awt.Color.HSBtoRGB((float) (t * 0.15), 0.7F, 1F) & 0xFFFFFF;
+                  double lift = 7 + Math.min(65, Math.abs(forward) * 260) + Math.min(45, Math.max(0, -fall) * 70);
+                  int parts = 10;
+                  double[] ys = new double[parts + 1], zs = new double[parts + 1], ws = new double[parts + 1];
+                  for (int k = 0; k <= parts; k++) {
+                      double f = k / (double) parts;
+                      ws[k] = 0.22 + f * 0.09;
+                      if (k == 0) continue;
+                      double wave = Math.sin(t * (3 + Math.abs(forward) * 30) - k * 0.7) * (3 + Math.abs(forward) * 30) * f;
+                      double ang = Math.toRadians(lift * (0.6 + 0.4 * f) + wave);
+                      ys[k] = ys[k - 1] - Math.cos(ang) * 0.092;
+                      zs[k] = zs[k - 1] - Math.max(0, Math.sin(ang)) * 0.092;
+                  }
+                  GL11.glBegin(GL11.GL_QUAD_STRIP);
+                  for (int k = 0; k <= parts; k++) {
+                      float shade = 1F - 0.4F * k / parts + (i == 8 && k % 2 == 0 ? 0.15F : 0F);
+                      GL11.glColor4f(Math.min(1F, (a >> 16 & 255) / 255F * shade), Math.min(1F, (a >> 8 & 255) / 255F * shade),
+                              Math.min(1F, (a & 255) / 255F * shade), 1F);
+                      v(-ws[k], ys[k], zs[k]);
+                      v(ws[k], ys[k], zs[k]);
+                  }
+                  GL11.glEnd();
+                  GL11.glLineWidth(3F);
+                  color(b, 1);
+                  for (int side = -1; side <= 1; side += 2) {
+                      GL11.glBegin(GL11.GL_LINE_STRIP);
+                      for (int k = 0; k <= parts; k++) v(side * ws[k], ys[k], zs[k] - 0.004);
+                      GL11.glEnd();
+                  }
+                  GL11.glBegin(GL11.GL_LINE_STRIP);
+                  for (int k = 0; k <= 8; k++) v(-ws[parts] + k * ws[parts] / 4, ys[parts] + (k % 2) * 0.035, zs[parts] - 0.004);
+                  GL11.glEnd();
+                  // simbolo no meio
+                  GL11.glBegin(GL11.GL_QUADS);
+                  v(0, ys[2], zs[2] - 0.006); v(0.08, ys[4], zs[4] - 0.006); v(0, ys[6], zs[6] - 0.006); v(-0.08, ys[4], zs[4] - 0.006);
+                  GL11.glEnd();
+                  GL11.glLineWidth(1F);
+                  if (i == 1 || i == 3 || i == 4 || i == 6 || i == 9) {
+                      GlStateManager.translate(0, ys[parts], zs[parts]);
+                      sparks(b, 0, 0.26, 0.35);
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/CosmeticsGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import net.minecraft.client.gui.GuiScreen;
+
+          public class CosmeticsGui extends GuiScreen {
+              private final ModuleManager manager;
+              private final GuiScreen parent;
+              private final long opened = System.currentTimeMillis();
+              private final float[] glow = new float[10];
+              private int tab, x, y;
+
+              public CosmeticsGui(ModuleManager manager, GuiScreen parent) {
+                  this.manager = manager;
+                  this.parent = parent;
+              }
+
+              @Override
+              public void initGui() {
+                  x = width / 2 - 155;
+                  y = height / 2 - 115;
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  Cosmetics c = manager.cosmetics;
+                  drawRect(0, 0, width, height, 0xC0050A10);
+                  Background.particles(width, height);
+                  UI.panel(x, y, 310, 230);
+                  Icons.cat(x + 8, y + 6, 16);
+                  UI.text("COSMETICOS  (todos gratis)", x + 28, y + 11, 0.85F, UI.ACCENT);
+                  for (int i = 0; i < 3; i++) {
+                      UI.button(Cosmetics.TABS[i], x + 10 + i * 66, y + 26, 62, 15, mx, my);
+                      if (tab == i) drawRect(x + 14 + i * 66, y + 42, x + 68 + i * 66, y + 43, UI.ACCENT);
+                  }
+                  String hint = "Toque para equipar ou tirar. Ver no jogo: terceira pessoa (F5).";
+                  for (int i = 0; i < 10; i++) {
+                      int cx = x + 10 + (i % 5) * 59, cy = y + 47 + (i / 5) * 73;
+                      boolean hover = UI.over(mx, my, cx, cy, 55, 69), on = c.equipped[tab] == i;
+                      glow[i] += ((on || hover ? 1 : 0) - glow[i]) * 0.2F;
+                      UI.shape(cx, cy, 55, 69, 5, UI.mix(0x90141B24, 0x60000000 | Theme.accent, on ? glow[i] : glow[i] * 0.4F), true, 0);
+                      UI.shape(cx, cy, 55, 69, 5, UI.mix(0x50FFFFFF, 0xFF000000 | Theme.accent, glow[i]), false, 2);
+                      c.preview(tab, i, cx + 27, cy + (tab == 0 ? 35 : 26), tab == 0 ? 45F : tab == 1 ? 18F : 34F);
+                      UI.center(Cosmetics.NAMES[tab][i], cx + 27, cy + 53, 0.55F, UI.WHITE);
+                      UI.center(on ? "EQUIPADO" : "Gratis", cx + 27, cy + 61, 0.5F, on ? UI.ACCENT : UI.MUTED);
+                      if (hover) hint = Cosmetics.NAMES[tab][i] + ": " + Cosmetics.DESC[tab][i];
+                  }
+                  UI.center(hint, width / 2, y + 196, 0.6F, UI.MUTED);
+                  UI.button("Particulas: " + (c.particles ? "Sim" : "Nao"), x + 10, y + 208, 72, 16, mx, my);
+                  UI.button("Fisica: " + (c.physics ? "Sim" : "Nao"), x + 85, y + 208, 72, 16, mx, my);
+                  UI.button("Animacao: " + (c.animations ? "Sim" : "Nao"), x + 160, y + 208, 76, 16, mx, my);
+                  UI.button("Voltar", x + 240, y + 208, 60, 16, mx, my);
+                  UI.curtain(width, height, opened);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  Cosmetics c = manager.cosmetics;
+                  for (int i = 0; i < 3; i++) if (UI.over(mx, my, x + 10 + i * 66, y + 26, 62, 15)) tab = i;
+                  for (int i = 0; i < 10; i++) {
+                      if (UI.over(mx, my, x + 10 + (i % 5) * 59, y + 47 + (i / 5) * 73, 55, 69)) {
+                          c.equipped[tab] = c.equipped[tab] == i ? -1 : i;
+                          Theme.sound(1);
+                      }
+                  }
+                  if (UI.over(mx, my, x + 10, y + 208, 72, 16)) c.particles = !c.particles;
+                  if (UI.over(mx, my, x + 85, y + 208, 72, 16)) c.physics = !c.physics;
+                  if (UI.over(mx, my, x + 160, y + 208, 76, 16)) c.animations = !c.animations;
+                  c.save();
+                  if (UI.over(mx, my, x + 240, y + 208, 60, 16)) mc.displayGuiScreen(parent);
+              }
+
+              @Override
+              public boolean doesGuiPauseGame() {
+                  return false;
               }
           }
           FIM
@@ -865,6 +1331,7 @@ jobs:
                   add("Entity Culling", 7, "Mobs atras de parede", "r 9 2 3 12;d 4 8 2.5;l 1 14 14 1");
                   add("FPS em Segundo Plano", 7, "Economiza fora do jogo", "r 2 3 12 8;l 5 14 11 14;l 8 11 8 14;l 6 5 6 9;l 10 5 10 9");
                   add("Jogadores Online", 5, "Pessoas no servidor", "d 5 5 2.2;d 11 5 2.2;l 2 13 5 9;l 5 9 8 13;l 8 13 11 9;l 11 9 14 13");
+                  add("Sem Vegetacao", 7, "Esconde plantas", "l 8 14 8 8;l 8 11 4 6;l 8 10 12 5;l 2 2 14 14");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -952,7 +1419,7 @@ jobs:
                       + "Fullbright|Crosshair|Scoreboard|Chat|Perspective|Ping|Coordenadas|";
               // fechar, todos, editar HUD, perfis, cores, desempenho
               private static final String[] SIDE = {"", "Server Address", "Alerta de Quebra", "Jogadores Online",
-                      "Protection", "FPS"};
+                      "Protection", "FPS", "Hide Armor"};
 
               private final ModuleManager manager;
               private final List<Icons.Info> shown = new ArrayList<Icons.Info>();
@@ -1005,7 +1472,7 @@ jobs:
               private int maxScroll() { return Math.max(0, (shown.size() + 2) / 3 * 36 - viewH() + 4); }
               private int cx(int n) { return left + 10 + (n % 3) * (cardW + 10); }
               private int cy(int n) { return viewTop() + 6 + (n / 3) * 36 - (int) scroll; }
-              private int sideY(int i) { return i < 2 ? top + 6 + i * 18 : top + h - 18 * (6 - i) - 4; }
+              private int sideY(int i) { return i < 2 ? top + 6 + i * 18 : top + h - 18 * (SIDE.length - i) - 4; }
 
               private float ease(Map<String, Float> map, String key, float goal) {
                   Float old = map.get(key);
@@ -1107,6 +1574,7 @@ jobs:
                       if (i == 3) mc.displayGuiScreen(new ProfilesGui(manager, this));
                       if (i == 4) mc.displayGuiScreen(new ThemeGui(this));
                       if (i == 5) mc.displayGuiScreen(new PerformanceGui(this, manager));
+                      if (i == 6) mc.displayGuiScreen(new CosmeticsGui(manager, this));
                       return;
                   }
                   if (UI.over(mx, my, left + 10, top + 5, 92, 15)) {
@@ -2366,12 +2834,14 @@ jobs:
               final Configuration config;
 
               public VanillaHud vanilla;
+              public Cosmetics cosmetics;
 
               public ModuleManager(File file) {
                   config = new Configuration(file);
                   config.load();
                   vanilla = new VanillaHud(config);
                   Theme.load(config);
+                  cosmetics = new Cosmetics(config);
               }
 
               public void register(Module module, boolean enabledByDefault) {
@@ -3394,7 +3864,7 @@ jobs:
                       UI.text("Mudar conta (fecha o jogo)", 12, 41, 0.65F, UI.WHITE);
                       UI.text("Escolha a conta no launcher", 12, 51, 0.55F, UI.MUTED);
                   }
-                  UI.text("Bedlay Client 1.9  (1.8.9)", 6, height - 10, 0.6F, 0x90FFFFFF);
+                  UI.text("Bedlay Client 2.0  (1.8.9)", 6, height - 10, 0.6F, 0x90FFFFFF);
                   UI.shape(width - 68, height - 42, 62, 30, 3, 0x90101820, true, 0);
                   UI.shape(width - 68, height - 42, 62, 30, 3, 0x60000000 | Theme.accent, false, 2);
                   Icons.cat(width - 45, height - 41, 17);
@@ -3414,7 +3884,7 @@ jobs:
                   if (i == 0) mc.displayGuiScreen(new GuiSelectWorld(this));
                   if (i == 1) mc.displayGuiScreen(new GuiMultiplayer(this));
                   if (i == 2) mc.displayGuiScreen(new MenuGui(manager));
-                  if (i == 3) mc.displayGuiScreen(new MenuGui(manager, 6));
+                  if (i == 3) mc.displayGuiScreen(new CosmeticsGui(manager, this));
                   if (i == 4) mc.displayGuiScreen(new GuiOptions(this, mc.gameSettings));
                   if (i == 5) mc.displayGuiScreen(new PerformanceGui(this, manager));
                   if (i == 7) mc.shutdown();
@@ -3792,13 +4262,84 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Vegetation.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.InvocationHandler;
+          import java.lang.reflect.Method;
+          import java.lang.reflect.Proxy;
+          import java.util.Collections;
+          import java.util.List;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.resources.model.IBakedModel;
+          import net.minecraft.client.resources.model.ModelResourceLocation;
+          import net.minecraftforge.client.event.ModelBakeEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          /** Plantas decorativas deixam de ser desenhadas. Blocos, colisao e drops nao mudam. */
+          public class Vegetation {
+              private static final String[] PLANTS = {"tall_grass", "fern", "dead_bush", "dandelion", "poppy", "blue_orchid",
+                      "allium", "houstonia", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy"};
+              private static final String[] DOUBLE = {"double_grass", "double_fern", "sunflower", "syringa", "double_rose", "paeonia"};
+
+              private final ModuleManager manager;
+              private boolean applied;
+
+              public Vegetation(ModuleManager manager) {
+                  this.manager = manager;
+              }
+
+              public static class Option extends Module {
+                  public Option() { super("Sem Vegetacao", Category.FPS); }
+              }
+
+              private boolean wanted() {
+                  Module m = manager.find("Sem Vegetacao");
+                  return m != null && m.isEnabled();
+              }
+
+              /** Ao mudar a opcao, recarrega os modelos (leva alguns segundos). */
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  if (e.phase != TickEvent.Phase.END || wanted() == applied) return;
+                  applied = wanted();
+                  Minecraft.getMinecraft().refreshResources();
+              }
+
+              @SubscribeEvent
+              public void onBake(ModelBakeEvent e) {
+                  if (!wanted()) return;
+                  for (String name : PLANTS) empty(e, name, "normal");
+                  for (String name : DOUBLE) {
+                      empty(e, name, "half=lower");
+                      empty(e, name, "half=upper");
+                  }
+              }
+
+              private void empty(ModelBakeEvent e, String name, String variant) {
+                  ModelResourceLocation key = new ModelResourceLocation(name + "#" + variant);
+                  final IBakedModel original = e.modelRegistry.getObject(key);
+                  if (original == null) return;
+                  Object hidden = Proxy.newProxyInstance(IBakedModel.class.getClassLoader(), new Class<?>[] {IBakedModel.class},
+                          new InvocationHandler() {
+                              @Override
+                              public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                                  if (method.getReturnType() == List.class) return Collections.emptyList();
+                                  return method.invoke(original, args);
+                              }
+                          });
+                  e.modelRegistry.putObject(key, (IBakedModel) hidden);
+              }
+          }
+          FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Badlayon Client","version":"1.9","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Badlayon Client","version":"2.0","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 1.9/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 2.0/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
