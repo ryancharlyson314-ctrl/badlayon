@@ -1,4 +1,4 @@
-name: Coletar Forge 26.4.1
+name: Bedlayon 26.4.1
 on:
   workflow_dispatch:
   push:
@@ -7,7 +7,7 @@ jobs:
   coletar:
     runs-on: ubuntu-latest
     steps:
-      - name: Coletar informacoes
+      - name: Compilar (ou coletar o erro)
         run: |
           set +e
           export JAVA_HOME="$JAVA_HOME_25_X64"
@@ -18,8 +18,54 @@ jobs:
           curl -sfL -o mdk.zip "https://maven.minecraftforge.net/net/minecraftforge/forge/26.4.1-$F/forge-26.4.1-$F-mdk.zip"
           unzip -q mdk.zip -d mdk && cd mdk
           chmod +x gradlew
+          rm -rf src/main/java
+          mkdir -p src/main/java/com/bedlayon
+          cat > src/main/java/com/bedlayon/Bedlayon.java <<'FIM'
+          package com.bedlayon;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.resources.Identifier;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.AddGuiOverlayLayersEvent;
+          import net.minecraftforge.client.event.InputEvent;
+          import net.minecraftforge.eventbus.api.listener.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod("__ID__")
+          @Mod.EventBusSubscriber(modid = "__ID__", value = Dist.CLIENT)
+          public class Bedlayon {
+              private static int mode = 2; // 0 desligado, 1 FPS, 2 FPS e coordenadas
+
+              @SubscribeEvent
+              public static void onKey(InputEvent.Key event) {
+                  if (event.getKey() == InputConstants.KEY_RSHIFT && event.getAction() == InputConstants.PRESS) {
+                      mode = (mode + 1) % 3;
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onLayers(AddGuiOverlayLayersEvent event) {
+                  event.getLayeredDraw().add(Identifier.fromNamespaceAndPath("__ID__", "hud"), (graphics, delta) -> {
+                      Minecraft mc = Minecraft.getInstance();
+                      if (mode == 0 || mc.player == null) return;
+                      graphics.text(mc.font, "BEDLAYON  FPS: " + mc.getFps(), 4, 4, 0xFF19C3F5);
+                      if (mode == 2) {
+                          graphics.text(mc.font, "XYZ: " + (int) Math.floor(mc.player.getX()) + " "
+                                  + (int) Math.floor(mc.player.getY()) + " " + (int) Math.floor(mc.player.getZ()), 4, 15, 0xFFFFFFFF);
+                      }
+                  });
+              }
+          }
+          FIM
+          MID=$(grep -E '^mod_id *=' gradle.properties | cut -d= -f2 | tr -d ' \r')
+          sed -i "s/__ID__/${MID:-examplemod}/g" src/main/java/com/bedlayon/Bedlayon.java
+          sed -i 's/^mod_name *=.*/mod_name=Bedlayon/' gradle.properties
           ./gradlew build --no-daemon > build.log 2>&1
-          echo "== build: $?" >> "$R"; tail -n 40 build.log >> "$R"
+          code=$?
+          tail -n 60 build.log
+          if [ $code -eq 0 ]; then exit 0; fi
+          echo "== build: $code" >> "$R"; tail -n 40 build.log >> "$R"
           for f in build.gradle gradle.properties settings.gradle $(find src -name '*.java' -o -name 'mods.toml' -o -name 'pack.mcmeta'); do
             echo "=================== $f" >> "$R"; cat "$f" >> "$R"
           done
@@ -34,9 +80,14 @@ jobs:
             echo "=================== $c" >> "$R"
             javap -cp "${CP#:}" "$c" 2>&1 | head -n 90 >> "$R"
           done < classes.txt
-          exit 0
+          exit 1
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
+        with:
+          name: bedlayon-26-jar
+          path: mdk/build/libs/*.jar
+      - uses: actions/upload-artifact@v4
+        if: failure()
         with:
           name: relatorio-26
           path: relatorio-26.txt
