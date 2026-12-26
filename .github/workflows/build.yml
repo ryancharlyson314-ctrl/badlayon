@@ -5353,7 +5353,34 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew build --no-daemon -Porg.gradle.java.installations.paths=/usr/lib/jvm/java-8-openjdk-amd64
+      - name: Baixar mods extras de desempenho (Forge 1.8.9)
+        working-directory: mod
+        run: |
+          mkdir -p build/extra-mods
+          # BetterFPS: melhorias gerais de calculos/FPS para 1.8.8-1.8.9
+          curl -fL --retry 3 -o build/extra-mods/BetterFps-1.2.0.jar \
+            https://www.curseforge.com/api/v1/mods/229876/files/2271480/download
+          # FoamFix: otimizações de memória e recursos para Forge 1.8.9
+          curl -fL --retry 3 -o build/extra-mods/foamfix-0.6.3a-anarchy-1.8.x.jar \
+            https://www.curseforge.com/api/v1/mods/278494/files/4856293/download
+          # Phosphor Legacy Forge: otimização do sistema de iluminação (build release)
+          curl -fL --retry 3 -o build/extra-mods/phosphor-legacy-forge-1.8.9.jar \
+            https://api.modrinth.com/maven/maven/modrinth/oCBQFmrZ/EoRB0IqD/oCBQFmrZ-EoRB0IqD.jar
+          # Entrega um guia junto do pacote
+          cat > build/extra-mods/LEIA-ME.txt <<'FIM'
+          Badlayon 3.2 - extras de desempenho para Minecraft Forge 1.8.9
+
+          Coloque os JARs desta pasta no diretório mods da instalação Forge 1.8.9.
+          Mantenha o JAR Badlayon no mods também.
+          Os mods extras são arquivos separados e NÃO devem ser extraídos ou
+          incorporados ao JAR Badlayon.
+
+          Compatibilidade depende dos outros mods instalados. Se houver crash,
+          retire os extras e teste um por vez. OptiFine não está incluído.
+          FIM
       - uses: actions/upload-artifact@v4
         with:
-          name: badlayon-jar
-          path: mod/build/libs/*.jar
+          name: badlayon-jar-otimizado
+          path: |
+            mod/build/libs/*.jar
+            mod/build/extra-mods/**
