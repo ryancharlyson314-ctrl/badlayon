@@ -682,7 +682,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.0", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.1", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -771,6 +771,7 @@ jobs:
                   ClientRegistry.registerKeyBinding(cosmeticKey);
                   manager.register(new Fog(), false);
                   manager.register(new DropStack(), false);
+                  manager.register(new TileRange(), false);
                   manager.register(new Fps.EntityRange("Molduras Proximas",
                           net.minecraft.entity.item.EntityItemFrame.class, 0.25, 1.0), false);
                   manager.register(new Fps.EntityRange("Quadros Proximos",
@@ -1823,6 +1824,7 @@ jobs:
                   add("_sort", -1, "", "l 4 3 4 13;t 1 5 4 1 7 5;t 1 11 4 15 7 11;t 8 4 15 10 10 11;l 11 10 13 14");
                   add("_gear", -1, "", "o 6 9.5 3;o 6 9.5 1.2;l 6 4.5 6 6;l 6 13 6 14.5;l 1 9.5 2.5 9.5;l 9.5 9.5 11 9.5;l 2.5 6 3.6 7;l 8.4 12 9.5 13;l 9.5 6 8.4 7;l 3.6 12 2.5 13;o 12.3 4 1.8;l 12.3 0.8 12.3 1.8;l 12.3 6.2 12.3 7.2;l 9.2 4 10.2 4;l 14.4 4 15.4 4");
                   add("Drop Stack", 2, "Q solta a pilha", "r 2 2 8 8;l 12 6 12 14;l 9 11 12 14;l 15 11 12 14");
+                  add("Blocos Especiais Proximos", 7, "Placas e baus perto", "r 3 7 10 7;l 3 7 4 4;l 4 4 12 4;l 12 4 13 7;l 7 9 9 9");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -3641,6 +3643,10 @@ jobs:
                       s(m, "Posicao X", -50, 50, 0); s(m, "Posicao Y", -50, 50, 0); s(m, "Posicao Z", -50, 50, 0);
                   }
                   if (n.equals("Drop Stack")) { c(m, "Soltar", 0, "Pilha", "Um item"); k(m, "Tecla", 16); }
+                  if (n.equals("Blocos Especiais Proximos")) {
+                      s(m, "Distancia", 8, 64, 24); f(m, "Placas", true); f(m, "Baus", true); f(m, "Cabecas", true);
+                      f(m, "Banners", true); f(m, "Livro de encantamento", true);
+                  }
                   if (m.isHud()) {
                       f(m, "Sombra", true);
                       f(m, "Mostrar rotulo", true);
@@ -3723,6 +3729,7 @@ jobs:
                   for (String n : Fps.NAMES) set(n, false);
                   set(Fps.EXTRA, i == 0);
                   set("Sem Vegetacao", i == 0);
+                  set("Blocos Especiais Proximos", i <= 2);
                   set("Sem Animacao de Blocos", i <= 1);
                   if (i == 0) for (String n : Fps.NAMES) set(n, true);
                   String[] extreme = {"Part. Blocos", "Part. Fumaca e Fogo", "Part. Explosoes", "Part. Agua", "Itens Proximos",
@@ -4600,6 +4607,86 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/TileRange.java <<'FIM'
+          package com.client.pvp;
+
+          import java.util.HashMap;
+          import java.util.Map;
+          import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
+          import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
+          import net.minecraft.tileentity.TileEntity;
+          import net.minecraft.tileentity.TileEntityBanner;
+          import net.minecraft.tileentity.TileEntityChest;
+          import net.minecraft.tileentity.TileEntityEnchantmentTable;
+          import net.minecraft.tileentity.TileEntityEnderChest;
+          import net.minecraft.tileentity.TileEntitySign;
+          import net.minecraft.tileentity.TileEntitySkull;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /** Blocos com desenho proprio (placas, baus, cabecas, banners) so sao desenhados de perto. */
+          public class TileRange extends Module {
+              private final Map<Class<?>, Object> originals = new HashMap<Class<?>, Object>();
+
+              public TileRange() { super("Blocos Especiais Proximos", Category.FPS); }
+
+              @SuppressWarnings("unchecked")
+              private Map<Object, Object> renderers() {
+                  return (Map<Object, Object>) ReflectionHelper.getPrivateValue(TileEntityRendererDispatcher.class,
+                          TileEntityRendererDispatcher.instance, "mapSpecialRenderers", "field_147559_m");
+              }
+
+              @SuppressWarnings("unchecked")
+              private void wrap(Class<? extends TileEntity> type, String option) {
+                  Object original = renderers().get(type);
+                  if (original == null) return;
+                  originals.put(type, original);
+                  renderers().put(type, new Near((TileEntitySpecialRenderer<TileEntity>) original, this, option));
+              }
+
+              @Override protected void onEnable() {
+                  try {
+                      wrap(TileEntitySign.class, "Placas");
+                      wrap(TileEntityChest.class, "Baus");
+                      wrap(TileEntityEnderChest.class, "Baus");
+                      wrap(TileEntitySkull.class, "Cabecas");
+                      wrap(TileEntityBanner.class, "Banners");
+                      wrap(TileEntityEnchantmentTable.class, "Livro de encantamento");
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] blocos especiais indisponivel: " + e);
+                  }
+              }
+
+              @Override protected void onDisable() {
+                  try {
+                      for (Map.Entry<Class<?>, Object> e : originals.entrySet()) renderers().put(e.getKey(), e.getValue());
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] " + e);
+                  }
+                  originals.clear();
+              }
+
+              private static final class Near extends TileEntitySpecialRenderer<TileEntity> {
+                  private final TileEntitySpecialRenderer<TileEntity> original;
+                  private final Module owner;
+                  private final String option;
+
+                  Near(TileEntitySpecialRenderer<TileEntity> original, Module owner, String option) {
+                      this.original = original;
+                      this.owner = owner;
+                      this.option = option;
+                      setRendererDispatcher(TileEntityRendererDispatcher.instance);
+                  }
+
+                  // x, y, z sao relativos a camera
+                  @Override
+                  public void renderTileEntityAt(TileEntity te, double x, double y, double z, float partial, int destroy) {
+                      float max = owner.o("Distancia");
+                      if (owner.is(option) && x * x + y * y + z * z > max * max) return;
+                      original.renderTileEntityAt(te, x, y, z, partial, destroy);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/TitleGui.java <<'FIM'
           package com.client.pvp;
 
@@ -4644,7 +4731,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.0  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.1  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5162,12 +5249,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.0","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.1","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.0/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.1/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
