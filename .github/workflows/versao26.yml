@@ -1,0 +1,42 @@
+name: Coletar Forge 26.4.1
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/versao26.yml']
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Coletar informacoes
+        run: |
+          set +e
+          export JAVA_HOME="$JAVA_HOME_25_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          R="$PWD/relatorio-26.txt"
+          F=$(curl -sfL https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json | jq -r '.promos["26.4.1-latest"]')
+          echo "forge 26.4.1-$F" > "$R"
+          curl -sfL -o mdk.zip "https://maven.minecraftforge.net/net/minecraftforge/forge/26.4.1-$F/forge-26.4.1-$F-mdk.zip"
+          unzip -q mdk.zip -d mdk && cd mdk
+          chmod +x gradlew
+          ./gradlew build --no-daemon > build.log 2>&1
+          echo "== build: $?" >> "$R"; tail -n 40 build.log >> "$R"
+          for f in build.gradle gradle.properties settings.gradle $(find src -name '*.java' -o -name 'mods.toml' -o -name 'pack.mcmeta'); do
+            echo "=================== $f" >> "$R"; cat "$f" >> "$R"
+          done
+          CP=""
+          for j in $(find "$HOME/.gradle" . -name '*.jar'); do
+            if unzip -l "$j" 2>/dev/null | grep -qE 'net/minecraft/client/Minecraft.class|net/minecraftforge/client/event/|net/minecraftforge/event/TickEvent|net/minecraftforge/fml/javafmlmod/|net/minecraftforge/eventbus/'; then CP="$CP:$j"; fi
+          done
+          echo "== classes" >> "$R"
+          for j in $(echo "$CP" | tr ':' ' '); do unzip -l "$j" | awk '{print $4}'; done | grep -E '(AddGuiOverlayLayersEvent|ForgeLayer|ForgeLayeredDraw|RegisterKeyMappingsEvent|InputEvent|TickEvent|FMLJavaModLoadingContext|GuiGraphicsExtractor|client/Minecraft|client/KeyMapping|InputConstants|gui/screens/Screen|client/Options|client/gui/Font|network/chat/Component|SubscribeEvent)[^/]*\.class$' | sed 's/\.class$//; s#/#.#g' | sort -u > classes.txt
+          cat classes.txt >> "$R"
+          while read -r c; do
+            echo "=================== $c" >> "$R"
+            javap -cp "${CP#:}" "$c" 2>&1 | head -n 90 >> "$R"
+          done < classes.txt
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorio-26
+          path: relatorio-26.txt
