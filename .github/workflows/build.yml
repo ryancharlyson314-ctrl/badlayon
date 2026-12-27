@@ -682,7 +682,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.2", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.3", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -772,6 +772,8 @@ jobs:
                   manager.register(new Fog(), false);
                   manager.register(new DropStack(), false);
                   manager.register(new TileRange(), false);
+                  manager.register(new Vegetation.Plain("Resolucao Esticada"), false);
+                  manager.register(new Mipmap(), false);
                   manager.register(new Fps.EntityRange("Molduras Proximas",
                           net.minecraft.entity.item.EntityItemFrame.class, 0.25, 1.0), false);
                   manager.register(new Fps.EntityRange("Quadros Proximos",
@@ -1841,6 +1843,8 @@ jobs:
                   add("_gear", -1, "", "o 6 9.5 3;o 6 9.5 1.2;l 6 4.5 6 6;l 6 13 6 14.5;l 1 9.5 2.5 9.5;l 9.5 9.5 11 9.5;l 2.5 6 3.6 7;l 8.4 12 9.5 13;l 9.5 6 8.4 7;l 3.6 12 2.5 13;o 12.3 4 1.8;l 12.3 0.8 12.3 1.8;l 12.3 6.2 12.3 7.2;l 9.2 4 10.2 4;l 14.4 4 15.4 4");
                   add("Drop Stack", 2, "Q solta a pilha", "r 2 2 8 8;l 12 6 12 14;l 9 11 12 14;l 15 11 12 14");
                   add("Blocos Especiais Proximos", 7, "Placas e baus perto", "r 3 7 10 7;l 3 7 4 4;l 4 4 12 4;l 12 4 13 7;l 7 9 9 9");
+                  add("Resolucao Esticada", 1, "Tela esticada", "l 1 4 15 4;l 15 4 15 12;l 15 12 1 12;l 1 12 1 4;l 4 8 12 8;l 4 8 6 6;l 4 8 6 10;l 12 8 10 6;l 12 8 10 10");
+                  add("Sem Mipmap", 7, "Texturas mais leves", "r 2 2 7 7;r 10 10 4 4;l 3 14 14 3");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2069,6 +2073,40 @@ jobs:
               @Override
               public boolean doesGuiPauseGame() {
                   return false;
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Mipmap.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          /** Desliga os mipmaps: menos texturas para a placa do celular (recarrega ao ligar). */
+          public class Mipmap extends Module {
+              private int old = -1;
+
+              public Mipmap() { super("Sem Mipmap", Category.FPS); }
+
+              private static void apply(int levels) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  mc.gameSettings.mipmapLevels = levels;
+                  mc.getTextureMapBlocks().setMipmapLevels(levels);
+                  mc.refreshResources();
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.phase != TickEvent.Phase.END || old >= 0 || mc.theWorld == null) return;
+                  old = mc.gameSettings.mipmapLevels;
+                  if (old > 0) apply(0);
+              }
+
+              @Override protected void onDisable() {
+                  if (old > 0) apply(old);
+                  old = -1;
               }
           }
           FIM
@@ -2746,7 +2784,6 @@ jobs:
                   String want = null;
                   if (mc.theWorld != null) {
                       if (manager.find("InventoryBlur").isEnabled() && mc.currentScreen instanceof GuiContainer) want = "blur";
-                      else if (PostEffects.satFailed && manager.find("Saturation").isEnabled()) want = "color_convolve";
                   }
                   if (want == null) {
                       if (current != null) mc.entityRenderer.stopUseShader();
@@ -3647,7 +3684,12 @@ jobs:
                   }
                   if (n.equals("Perspective")) { k(m, "Segurar", 47); s(m, "Sensibilidade %", 50, 200, 100); s(m, "Suavidade %", 0, 90, 0); f(m, "Inverter vertical", false); }
                   if (n.equals("Hide Armor")) { c(m, "Mostrar", 0, "Pelas chaves", "So capacete", "So peitoral", "So calca", "So botas", "Completa", "Nenhuma"); f(m, "Capacete", true); f(m, "Peitoral", true); f(m, "Calcas", true); f(m, "Botas", true); f(m, "Outros jogadores", false); }
-                  if (n.equals("Saturation")) s(m, "Saturacao %", 0, 200, 100);
+                  if (n.equals("Saturation")) { s(m, "Saturacao %", 0, 200, 100); c(m, "Metodo", 0, "Compativel", "Shader"); }
+                  if (n.equals("Resolucao Esticada")) {
+                      c(m, "Proporcao", 0, "Manual", "16:10", "4:3", "5:4");
+                      s(m, "Horizontal %", 100, 180, 130);
+                      s(m, "Vertical %", 100, 150, 100);
+                  }
                   if (n.equals("MotionBlur")) { s(m, "Persistencia %", 10, 85, 45); c(m, "Modo", 1, "Leve", "Avancado"); }
                   if (n.equals("Fog")) {
                       c(m, "Estilo", 0, "Suave", "Densa", "Realista", "Cinematica", "Personalizada");
@@ -3827,40 +3869,32 @@ jobs:
           import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
           import org.lwjgl.opengl.GL11;
           import org.lwjgl.opengl.GL12;
+          import org.lwjgl.opengl.GL14;
           import org.lwjgl.opengl.GL20;
 
           /**
-           * Saturacao e motion blur sobre o quadro do mundo, antes do HUD.
-           * A saturacao tenta tres shaders; se nenhum montar, usa o shader do proprio Minecraft.
+           * Tela esticada, saturacao e motion blur sobre o quadro do mundo, antes do HUD.
+           * O modo compativel da saturacao nao usa shader.
            */
           public class PostEffects {
               public static String status = "Efeito ainda nao usado";
-              /** true: o ModuleManager liga o color_convolve do jogo no lugar. */
-              public static boolean satFailed;
-
-              private static final String BODY = "uniform sampler2D tex;\nuniform float amount;\n";
-              private static final String MAIN = "vec3 c = texture2D(tex, %s).rgb;\n"
-                      + "float g = dot(c, vec3(0.299, 0.587, 0.114));\n"
-                      + "gl_FragColor = vec4(clamp(mix(vec3(g), c, amount), 0.0, 1.0), 1.0);\n}\n";
-              private static final String ES = "#ifdef GL_ES\nprecision mediump float;\n#endif\n";
 
               private final ModuleManager manager;
-              private int frame, history, width, height, program, location, count;
-              private boolean blurFailed, hasHistory;
-              private String log = "";
+              private int frame, history, gray, width, height, program, location, count;
+              private boolean failed, shaderFailed, hasHistory;
 
               public PostEffects(ModuleManager manager) {
                   this.manager = manager;
               }
 
-              private int texture(int w, int h) {
+              private int texture(int format, int w, int h) {
                   int id = GL11.glGenTextures();
                   GlStateManager.bindTexture(id);
                   GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
                   GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
                   GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
                   GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-                  GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGB, w, h, 0, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                  GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format, w, h, 0, format, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
                   return id;
               }
 
@@ -3869,109 +3903,71 @@ jobs:
                   GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
               }
 
-              private void quad(ScaledResolution r, float alpha) {
-                  int w = r.getScaledWidth(), h = r.getScaledHeight();
+              /** Desenha a textura ligada cobrindo a tela; fx e fy ampliam a partir do centro. */
+              private void quad(ScaledResolution r, float alpha, float fx, float fy) {
+                  float w = r.getScaledWidth(), h = r.getScaledHeight();
+                  float x0 = w / 2F - w * fx / 2F, x1 = x0 + w * fx, y0 = h / 2F - h * fy / 2F, y1 = y0 + h * fy;
                   GlStateManager.color(1, 1, 1, alpha);
                   GL11.glBegin(GL11.GL_QUADS);
-                  GL11.glTexCoord2f(0, 0); GL11.glVertex2f(0, h);
-                  GL11.glTexCoord2f(1, 0); GL11.glVertex2f(w, h);
-                  GL11.glTexCoord2f(1, 1); GL11.glVertex2f(w, 0);
-                  GL11.glTexCoord2f(0, 1); GL11.glVertex2f(0, 0);
+                  GL11.glTexCoord2f(0, 0); GL11.glVertex2f(x0, y1);
+                  GL11.glTexCoord2f(1, 0); GL11.glVertex2f(x1, y1);
+                  GL11.glTexCoord2f(1, 1); GL11.glVertex2f(x1, y0);
+                  GL11.glTexCoord2f(0, 1); GL11.glVertex2f(x0, y0);
                   GL11.glEnd();
               }
 
-              private int compile(int type, String source) {
-                  int id = GL20.glCreateShader(type);
-                  GL20.glShaderSource(id, source);
-                  GL20.glCompileShader(id);
-                  if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-                      log = GL20.glGetShaderInfoLog(id, 200).trim();
-                      GL20.glDeleteShader(id);
-                      return 0;
-                  }
-                  return id;
-              }
-
-              /** Devolve o programa montado ou 0. Apaga o que sobrar. */
-              private int link(String vertex, String fragment) {
-                  int fs = compile(GL20.GL_FRAGMENT_SHADER, fragment);
-                  if (fs == 0) return 0;
-                  int vs = vertex == null ? 0 : compile(GL20.GL_VERTEX_SHADER, vertex);
-                  if (vertex != null && vs == 0) {
-                      GL20.glDeleteShader(fs);
-                      return 0;
-                  }
-                  int p = GL20.glCreateProgram();
-                  if (vs != 0) GL20.glAttachShader(p, vs);
-                  GL20.glAttachShader(p, fs);
-                  GL20.glLinkProgram(p);
-                  if (vs != 0) GL20.glDeleteShader(vs);
-                  GL20.glDeleteShader(fs);
-                  if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-                      log = GL20.glGetProgramInfoLog(p, 200).trim();
-                      GL20.glDeleteProgram(p);
-                      return 0;
-                  }
-                  return p;
-              }
-
-              private void build() {
-                  String builtin = String.format(MAIN, "gl_TexCoord[0].st");
-                  // 1: so fragmento; 2: com vertice classico; 3: versao 120 com precisao
-                  program = link(null, ES + BODY + "void main() {\n" + builtin);
-                  if (program == 0) {
-                      program = link("void main() { gl_TexCoord[0] = gl_MultiTexCoord0; gl_Position = ftransform(); }",
-                              ES + BODY + "void main() {\n" + builtin);
-                  }
-                  if (program == 0) {
-                      program = link("#version 120\nvarying vec2 uv;\nvoid main() { uv = gl_MultiTexCoord0.xy;"
-                              + " gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }",
-                              "#version 120\n" + ES + BODY + "varying vec2 uv;\nvoid main() {\n" + String.format(MAIN, "uv"));
-                  }
-                  if (program != 0) location = GL20.glGetUniformLocation(program, "amount");
+              private static void blend(int source, int target) {
+                  GlStateManager.enableBlend();
+                  GlStateManager.tryBlendFuncSeparate(source, target, 0, 1);
               }
 
               @SubscribeEvent(priority = EventPriority.HIGHEST)
               public void onOverlay(RenderGameOverlayEvent.Pre e) {
-                  if (e.type != RenderGameOverlayEvent.ElementType.ALL) return;
+                  if (e.type != RenderGameOverlayEvent.ElementType.ALL || failed) return;
                   Module sat = manager.find("Saturation"), blur = manager.find("MotionBlur");
-                  if (!sat.isEnabled()) satFailed = false; // religar tenta de novo
-                  boolean doSat = sat.isEnabled() && !satFailed && Math.round(sat.o("Saturacao %")) != 100;
-                  boolean doBlur = blur.isEnabled() && !blurFailed;
-                  if (!doSat && !doBlur) {
+                  Module stretch = manager.find("Resolucao Esticada");
+                  boolean doSat = sat.isEnabled() && Math.round(sat.o("Saturacao %")) != 100;
+                  if (!sat.isEnabled()) shaderFailed = false;
+                  if (!doSat && !blur.isEnabled() && !stretch.isEnabled()) {
                       hasHistory = false;
                       return;
                   }
                   Minecraft mc = Minecraft.getMinecraft();
                   try {
                       if (width != mc.displayWidth || height != mc.displayHeight) {
-                          if (frame != 0) { GlStateManager.deleteTexture(frame); GlStateManager.deleteTexture(history); }
+                          if (frame != 0) {
+                              GlStateManager.deleteTexture(frame);
+                              GlStateManager.deleteTexture(history);
+                              GlStateManager.deleteTexture(gray);
+                          }
                           width = mc.displayWidth;
                           height = mc.displayHeight;
-                          frame = texture(width, height);
-                          history = texture(width, height);
+                          frame = texture(GL11.GL_RGB, width, height);
+                          history = texture(GL11.GL_RGB, width, height);
+                          gray = texture(GL11.GL_LUMINANCE, width, height);
                           hasHistory = false;
                       }
                       mc.entityRenderer.setupOverlayRendering();
                       GlStateManager.disableAlpha();
                       GlStateManager.disableDepth();
                       GlStateManager.enableTexture2D();
-                      if (doSat) saturate(sat.o("Saturacao %") / 100F, e.resolution);
-                      if (doBlur) {
+                      if (stretch.isEnabled()) stretch(stretch, e.resolution);
+                      if (doSat) saturate(sat, e.resolution);
+                      if (blur.isEnabled()) {
                           if (hasHistory) {
-                              GlStateManager.enableBlend();
-                              GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+                              blend(770, 771);
                               GlStateManager.bindTexture(history);
-                              quad(e.resolution, blur.o("Persistencia %") / 100F);
+                              quad(e.resolution, blur.o("Persistencia %") / 100F, 1F, 1F);
                           }
                           if (blur.o("Modo") > 0.5F || (++count & 1) == 0 || !hasHistory) copy(history);
                           hasHistory = true;
                       }
                   } catch (Throwable t) {
-                      blurFailed = true;
+                      failed = true;
                       status = "Efeito falhou: " + t.getClass().getSimpleName() + " " + t.getMessage();
                       System.out.println("[Bedlayon] " + status);
                   } finally {
+                      GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
                       GlStateManager.color(1, 1, 1, 1);
                       GlStateManager.enableAlpha();
                       GlStateManager.enableDepth();
@@ -3979,26 +3975,101 @@ jobs:
                   }
               }
 
-              private void saturate(float amount, ScaledResolution r) {
-                  try {
-                      if (program == 0) build();
-                      if (program == 0) {
-                          satFailed = true;
-                          status = "Usando o shader do Minecraft. " + log;
-                          return;
+              private void stretch(Module m, ScaledResolution r) {
+                  float screen = width / (float) height;
+                  float[] ratios = {0F, 16F / 10F, 4F / 3F, 5F / 4F};
+                  int preset = (int) m.o("Proporcao");
+                  float fx = preset == 0 ? m.o("Horizontal %") / 100F : Math.max(1F, screen / ratios[preset]);
+                  float fy = m.o("Vertical %") / 100F;
+                  copy(frame);
+                  GlStateManager.disableBlend();
+                  quad(r, 1F, fx, fy);
+              }
+
+              private void saturate(Module m, ScaledResolution r) {
+                  float amount = m.o("Saturacao %") / 100F;
+                  if (m.o("Metodo") > 0.5F && !shaderFailed) {
+                      try {
+                          if (program == 0) build();
+                          if (program != 0) {
+                              int before = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+                              copy(frame);
+                              GL20.glUseProgram(program);
+                              GL20.glUniform1f(location, amount);
+                              GlStateManager.disableBlend();
+                              quad(r, 1F, 1F, 1F);
+                              GL20.glUseProgram(before);
+                              status = "Modo shader em uso";
+                              return;
+                          }
+                          shaderFailed = true;
+                      } catch (Throwable t) {
+                          shaderFailed = true;
                       }
-                      int before = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-                      copy(frame);
-                      GL20.glUseProgram(program);
-                      GL20.glUniform1f(location, amount);
-                      GlStateManager.disableBlend();
-                      quad(r, 1F);
-                      GL20.glUseProgram(before);
-                      status = "Efeito em uso";
-                  } catch (Throwable t) {
-                      satFailed = true;
-                      status = "Usando o shader do Minecraft. " + t.getClass().getSimpleName();
                   }
+                  compatible(amount, r);
+              }
+
+              /** Sem shader: usa uma copia em tons de cinza e as funcoes de mistura. */
+              private void compatible(float amount, ScaledResolution r) {
+                  copy(gray);
+                  if (amount < 1F) {
+                      blend(770, 771);
+                      quad(r, 1F - amount, 1F, 1F);
+                  } else {
+                      float k = amount - 1F;
+                      // primeiro tira o cinza, depois multiplica por (1 + k)
+                      GL14.glBlendEquation(GL14.GL_FUNC_REVERSE_SUBTRACT);
+                      blend(770, 1);
+                      quad(r, k / (1F + k), 1F, 1F);
+                      GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+                      GlStateManager.disableTexture2D();
+                      blend(774, 1);
+                      GlStateManager.color(k, k, k, 1F);
+                      GL11.glBegin(GL11.GL_QUADS);
+                      GL11.glVertex2f(0, r.getScaledHeight());
+                      GL11.glVertex2f(r.getScaledWidth(), r.getScaledHeight());
+                      GL11.glVertex2f(r.getScaledWidth(), 0);
+                      GL11.glVertex2f(0, 0);
+                      GL11.glEnd();
+                      GlStateManager.enableTexture2D();
+                  }
+                  status = "Modo compativel em uso";
+              }
+
+              private int compile(int type, String source) {
+                  int id = GL20.glCreateShader(type);
+                  GL20.glShaderSource(id, source);
+                  GL20.glCompileShader(id);
+                  if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+                      GL20.glDeleteShader(id);
+                      return 0;
+                  }
+                  return id;
+              }
+
+              /** Shader no mesmo formato dos do jogo: #version na primeira linha e mais nada antes. */
+              private void build() {
+                  int vs = compile(GL20.GL_VERTEX_SHADER, "#version 110\nvarying vec2 uv;\nvoid main() { uv = gl_MultiTexCoord0.xy;"
+                          + " gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }\n");
+                  int fs = compile(GL20.GL_FRAGMENT_SHADER, "#version 110\nuniform sampler2D tex;\nuniform float amount;\n"
+                          + "varying vec2 uv;\nvoid main() {\nvec3 c = texture2D(tex, uv).rgb;\n"
+                          + "float g = dot(c, vec3(0.299, 0.587, 0.114));\n"
+                          + "gl_FragColor = vec4(clamp(mix(vec3(g), c, amount), 0.0, 1.0), 1.0);\n}\n");
+                  if (vs != 0 && fs != 0) {
+                      int p = GL20.glCreateProgram();
+                      GL20.glAttachShader(p, vs);
+                      GL20.glAttachShader(p, fs);
+                      GL20.glLinkProgram(p);
+                      if (GL20.glGetProgrami(p, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+                          GL20.glDeleteProgram(p);
+                      } else {
+                          program = p;
+                          location = GL20.glGetUniformLocation(p, "amount");
+                      }
+                  }
+                  if (vs != 0) GL20.glDeleteShader(vs);
+                  if (fs != 0) GL20.glDeleteShader(fs);
               }
           }
           FIM
@@ -4412,7 +4483,7 @@ jobs:
                       UI.round(x + 224, y + 30 + (int) ((viewH() - size) * scroll / maxScroll()), 3, size, UI.ACCENT);
                   }
                   if (module.name.equals("Saturation") || module.name.equals("MotionBlur")) {
-                      UI.text(PostEffects.status, x + 10, y + h - 31, 0.55F, UI.MUTED);
+                      UI.text(PostEffects.status, x + 10, y + h - 31, Math.min(0.55F, 210F / Math.max(1, fontRendererObj.getStringWidth(PostEffects.status))), UI.MUTED);
                   }
                   UI.button("Restaurar padrao", x + 10, y + h - 22, 102, 16, mx, my);
                   UI.button("Voltar", x + 118, y + h - 22, 102, 16, mx, my);
@@ -4824,7 +4895,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.2  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.3  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5201,6 +5272,11 @@ jobs:
                   public Option() { super("Sem Vegetacao", Category.FPS); }
               }
 
+              /** Modulo sem eventos proprios. */
+              public static class Plain extends Module {
+                  public Plain(String name) { super(name, Category.VISUAL); }
+              }
+
               private boolean wanted() {
                   Module m = manager.find("Sem Vegetacao");
                   return m != null && m.isEnabled();
@@ -5342,45 +5418,18 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.2","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.3","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.2/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.3/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
           chmod +x gradlew
           ./gradlew build --no-daemon -Porg.gradle.java.installations.paths=/usr/lib/jvm/java-8-openjdk-amd64
-      - name: Baixar mods extras de desempenho (Forge 1.8.9)
-        working-directory: mod
-        run: |
-          mkdir -p build/extra-mods
-          # BetterFPS: melhorias gerais de calculos/FPS para 1.8.8-1.8.9
-          curl -fL --retry 3 -o build/extra-mods/BetterFps-1.2.0.jar \
-            https://www.curseforge.com/api/v1/mods/229876/files/2271480/download
-          # FoamFix: otimizações de memória e recursos para Forge 1.8.9
-          curl -fL --retry 3 -o build/extra-mods/foamfix-0.6.3a-anarchy-1.8.x.jar \
-            https://www.curseforge.com/api/v1/mods/278494/files/4856293/download
-          # Phosphor Legacy Forge: otimização do sistema de iluminação (build release)
-          curl -fL --retry 3 -o build/extra-mods/phosphor-legacy-forge-1.8.9.jar \
-            https://api.modrinth.com/maven/maven/modrinth/oCBQFmrZ/EoRB0IqD/oCBQFmrZ-EoRB0IqD.jar
-          # Entrega um guia junto do pacote
-          cat > build/extra-mods/LEIA-ME.txt <<'FIM'
-          Badlayon 3.2 - extras de desempenho para Minecraft Forge 1.8.9
-
-          Coloque os JARs desta pasta no diretório mods da instalação Forge 1.8.9.
-          Mantenha o JAR Badlayon no mods também.
-          Os mods extras são arquivos separados e NÃO devem ser extraídos ou
-          incorporados ao JAR Badlayon.
-
-          Compatibilidade depende dos outros mods instalados. Se houver crash,
-          retire os extras e teste um por vez. OptiFine não está incluído.
-          FIM
       - uses: actions/upload-artifact@v4
         with:
-          name: badlayon-jar-otimizado
-          path: |
-            mod/build/libs/*.jar
-            mod/build/extra-mods/**
+          name: badlayon-jar
+          path: mod/build/libs/*.jar
