@@ -682,7 +682,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.3", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.4", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -2784,6 +2784,7 @@ jobs:
                   String want = null;
                   if (mc.theWorld != null) {
                       if (manager.find("InventoryBlur").isEnabled() && mc.currentScreen instanceof GuiContainer) want = "blur";
+                      else if (manager.find("Saturation").isEnabled()) want = "color_convolve";
                   }
                   if (want == null) {
                       if (current != null) mc.entityRenderer.stopUseShader();
@@ -3684,7 +3685,7 @@ jobs:
                   }
                   if (n.equals("Perspective")) { k(m, "Segurar", 47); s(m, "Sensibilidade %", 50, 200, 100); s(m, "Suavidade %", 0, 90, 0); f(m, "Inverter vertical", false); }
                   if (n.equals("Hide Armor")) { c(m, "Mostrar", 0, "Pelas chaves", "So capacete", "So peitoral", "So calca", "So botas", "Completa", "Nenhuma"); f(m, "Capacete", true); f(m, "Peitoral", true); f(m, "Calcas", true); f(m, "Botas", true); f(m, "Outros jogadores", false); }
-                  if (n.equals("Saturation")) { s(m, "Saturacao %", 0, 200, 100); c(m, "Metodo", 0, "Compativel", "Shader"); }
+                  if (n.equals("Saturation")) { s(m, "Saturacao %", 0, 200, 100); }
                   if (n.equals("Resolucao Esticada")) {
                       c(m, "Proporcao", 0, "Manual", "16:10", "4:3", "5:4");
                       s(m, "Horizontal %", 100, 180, 130);
@@ -3926,7 +3927,7 @@ jobs:
                   if (e.type != RenderGameOverlayEvent.ElementType.ALL || failed) return;
                   Module sat = manager.find("Saturation"), blur = manager.find("MotionBlur");
                   Module stretch = manager.find("Resolucao Esticada");
-                  boolean doSat = sat.isEnabled() && Math.round(sat.o("Saturacao %")) != 100;
+                  boolean doSat = false; // a saturacao usa o shader do jogo, como na 1.1
                   if (!sat.isEnabled()) shaderFailed = false;
                   if (!doSat && !blur.isEnabled() && !stretch.isEnabled()) {
                       hasHistory = false;
@@ -4482,7 +4483,7 @@ jobs:
                       int size = Math.max(14, viewH() * viewH() / (viewH() + maxScroll()));
                       UI.round(x + 224, y + 30 + (int) ((viewH() - size) * scroll / maxScroll()), 3, size, UI.ACCENT);
                   }
-                  if (module.name.equals("Saturation") || module.name.equals("MotionBlur")) {
+                  if (module.name.equals("MotionBlur")) {
                       UI.text(PostEffects.status, x + 10, y + h - 31, Math.min(0.55F, 210F / Math.max(1, fontRendererObj.getStringWidth(PostEffects.status))), UI.MUTED);
                   }
                   UI.button("Restaurar padrao", x + 10, y + h - 22, 102, 16, mx, my);
@@ -4895,7 +4896,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.3  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.4  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5418,12 +5419,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.3","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.4","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.3/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.4/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
