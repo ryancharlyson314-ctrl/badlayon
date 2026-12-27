@@ -682,7 +682,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.4", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.5", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -720,7 +720,7 @@ jobs:
                   manager.register(new Mods.Sneak(), false);
                   manager.register(new Mods.Hitboxes(), false);
                   manager.register(new Mods.TimeChanger(), false);
-                  manager.register(new Mods2.Crosshair(), false);
+                  manager.register(new Crosshair(), false);
                   manager.register(new Mods2.BlockOverlay(), false);
                   manager.register(new Mods2.ChunkBorders(), false);
                   manager.register(new Mods2.AutoGG(), false);
@@ -761,7 +761,7 @@ jobs:
                   manager.register(new Mods4.Effect("InventoryBlur"), false);
                   manager.register(new Mods4.Effect("MotionBlur"), false);
                   manager.register(new Mods4.Saturation(), false);
-                  manager.register(new Mods4.HitColor(), false);
+                  manager.register(new HitColor(), false);
                   Fps.register(manager);
                   MinecraftForge.EVENT_BUS.register(manager.vanilla);
                   manager.register(new Vegetation.Option(), false);
@@ -774,6 +774,7 @@ jobs:
                   manager.register(new TileRange(), false);
                   manager.register(new Vegetation.Plain("Resolucao Esticada"), false);
                   manager.register(new Mipmap(), false);
+                  manager.register(new Emotes(manager), true);
                   manager.register(new Fps.EntityRange("Molduras Proximas",
                           net.minecraft.entity.item.EntityItemFrame.class, 0.25, 1.0), false);
                   manager.register(new Fps.EntityRange("Quadros Proximos",
@@ -840,6 +841,7 @@ jobs:
               public boolean particles = true, physics = true, animations = true;
               public int quality = 2, speed = 100, size = 100;
               private final Configuration config;
+              private float smoothForward, smoothFall;
 
               public Cosmetics(Configuration config) {
                   this.config = config;
@@ -898,11 +900,18 @@ jobs:
                   float forward = (float) ((p.posX - p.prevPosX) * -Math.sin(rad) + (p.posZ - p.prevPosZ) * Math.cos(rad));
                   float fall = (float) (p.onGround ? 0 : p.posY - p.prevPosY);
                   float sneak = p.isSneaking() ? 0.2F : 0F;
+                  smoothForward += (forward - smoothForward) * 0.12F;
+                  smoothFall += (fall - smoothFall) * 0.12F;
+                  forward = smoothForward;
+                  fall = smoothFall;
+                  float walk = animations ? Math.min(1F, p.prevLimbSwingAmount + (p.limbSwingAmount - p.prevLimbSwingAmount) * t) : 0F;
+                  float step = p.limbSwing - p.limbSwingAmount * (1F - t);
+                  float bob = (float) Math.abs(Math.sin(step * 0.66F)) * 0.035F * walk * (p.isSprinting() ? 1.7F : 1F);
 
                   mc.entityRenderer.disableLightmap();
                   begin();
                   GlStateManager.pushMatrix();
-                  GlStateManager.translate(x, y, z);
+                  GlStateManager.translate(x, y + bob, z);
                   GlStateManager.rotate(-body, 0, 1, 0);
                   if (equipped[2] >= 0) {
                       GlStateManager.pushMatrix();
@@ -914,7 +923,7 @@ jobs:
                       GlStateManager.pushMatrix();
                       GlStateManager.translate(0, 1.22F - sneak, -0.2F - sneak * 0.6F);
                       GlStateManager.scale(size / 100F, size / 100F, size / 100F);
-                      wings(equipped[1], Math.abs(forward) > 0.05F || fall != 0, fall);
+                      wings(equipped[1], Math.abs(forward) > 0.05F || Math.abs(fall) > 0.05F || p.isSprinting(), fall);
                       GlStateManager.popMatrix();
                   }
                   if (equipped[0] >= 0) {
@@ -922,7 +931,8 @@ jobs:
                       GlStateManager.translate(0, 1.4F - sneak, -sneak * 0.2F);
                       GlStateManager.rotate(-(head - body), 0, 1, 0);
                       GlStateManager.rotate(pitch, 1, 0, 0);
-                      GlStateManager.translate(0, 0.47F, 0);
+                      GlStateManager.translate(0, 0.47F + bob, 0);
+                      GlStateManager.rotate((float) Math.sin(step * 0.33F) * 4F * walk, 0, 0, 1);
                       GlStateManager.scale(size / 100F, size / 100F, size / 100F);
                       hat(equipped[0]);
                       GlStateManager.popMatrix();
@@ -1281,6 +1291,76 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Crosshair.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.Gui;
+          import net.minecraft.client.gui.ScaledResolution;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraftforge.client.event.RenderGameOverlayEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+
+          /** Dez modelos de mira; o ultimo usa as medidas escolhidas. */
+          public class Crosshair extends Module {
+              public Crosshair() { super("Crosshair", Category.VISUAL); color = 1; }
+
+              @SubscribeEvent
+              public void onRender(RenderGameOverlayEvent.Pre e) {
+                  if (e.type != RenderGameOverlayEvent.ElementType.CROSSHAIRS) return;
+                  e.setCanceled(true);
+                  ScaledResolution r = new ScaledResolution(Minecraft.getMinecraft());
+                  draw(r.getScaledWidth() / 2, r.getScaledHeight() / 2);
+              }
+
+              public void draw(int x, int y) {
+                  int model = (int) o("Modelo");
+                  int len = (int) o("Comprimento"), gap = (int) o("Espaco"), t = (int) o("Espessura");
+                  int[][] preset = {{5, 2}, {3, 1}, {2, 3}, {3, 3}, {6, 0}, {4, 2}, {3, 1}, {4, 2}, {4, 2}};
+                  if (model < preset.length) {
+                      len = preset[model][0];
+                      gap = preset[model][1];
+                  }
+                  boolean outline = is("Contorno") || model == 6;
+                  boolean dot = is("Ponto central") || model == 5;
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (model == 7 && mc.thePlayer != null) {
+                      double dx = mc.thePlayer.posX - mc.thePlayer.prevPosX, dz = mc.thePlayer.posZ - mc.thePlayer.prevPosZ;
+                      gap += (int) Math.min(6, Math.sqrt(dx * dx + dz * dz) * 18) + (mc.thePlayer.onGround ? 0 : 3);
+                  }
+                  int c = (int) (o("Opacidade %") * 2.55F) << 24 | COLORS[color];
+                  GlStateManager.pushMatrix();
+                  GlStateManager.translate(x, y, 0);
+                  GlStateManager.scale(scale, scale, 1);
+                  if (model == 3) {
+                      int radius = len + gap;
+                      for (int i = 0; i < 32; i++) {
+                          double a = i * Math.PI / 16;
+                          bar((int) Math.round(Math.cos(a) * radius), (int) Math.round(Math.sin(a) * radius), t, t, c, outline);
+                      }
+                  } else if (model == 8) {
+                      int s = len + gap;
+                      bar(-s, -s, s * 2 + t, t, c, outline);
+                      bar(-s, s, s * 2 + t, t, c, outline);
+                      bar(-s, -s, t, s * 2, c, outline);
+                      bar(s, -s, t, s * 2, c, outline);
+                  } else {
+                      bar(-gap - len, 0, len, t, c, outline);
+                      bar(gap + 1, 0, len, t, c, outline);
+                      bar(0, -gap - len, t, len, c, outline);
+                      bar(0, gap + 1, t, len, c, outline);
+                      if (model == 2 || model == 4) dot = true;
+                  }
+                  if (dot) bar(0, 0, t, t, c, outline);
+                  GlStateManager.popMatrix();
+              }
+
+              private static void bar(int x, int y, int w, int h, int color, boolean outline) {
+                  if (outline) Gui.drawRect(x - 1, y - 1, x + w + 1, y + h + 1, color & 0xFF000000);
+                  Gui.drawRect(x, y, x + w, y + h, color);
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/DropStack.java <<'FIM'
           package com.client.pvp;
 
@@ -1342,6 +1422,268 @@ jobs:
                   } catch (Exception ex) {
                       System.out.println("[Bedlayon] Drop Stack no inventario indisponivel: " + ex);
                   }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Emotes.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.model.ModelPlayer;
+          import net.minecraft.client.model.ModelRenderer;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.client.renderer.entity.RenderPlayer;
+          import net.minecraft.client.renderer.entity.RendererLivingEntity;
+          import net.minecraft.entity.Entity;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.InputEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+          import org.lwjgl.input.Keyboard;
+
+          /** Emotes do seu personagem (so voce ve). */
+          public class Emotes extends Module {
+              public static final String[] NAMES = {"Acenar", "Aplaudir", "Vitoria", "Danca robo", "Dab", "Floss",
+                      "Reverencia", "Continencia", "Giro", "Pulinhos", "Apontar", "Palhaco"};
+              private final ModuleManager manager;
+              private boolean installed;
+              int current = -1;
+              private long started;
+              private int oldView = -1;
+
+              public Emotes(ModuleManager manager) {
+                  super("Emotes", Category.VISUAL);
+                  this.manager = manager;
+              }
+
+              public void play(int emote) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  current = emote;
+                  started = System.currentTimeMillis();
+                  if (oldView < 0) oldView = mc.gameSettings.thirdPersonView;
+                  mc.gameSettings.thirdPersonView = 2;
+              }
+
+              public void stop() {
+                  if (oldView >= 0) Minecraft.getMinecraft().gameSettings.thirdPersonView = oldView;
+                  oldView = -1;
+                  current = -1;
+              }
+
+              private void install() {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  try {
+                      String[] skins = {"default", "slim"};
+                      for (int i = 0; i < 2; i++) {
+                          RenderPlayer render = mc.getRenderManager().getSkinMap().get(skins[i]);
+                          ReflectionHelper.setPrivateValue(RendererLivingEntity.class, render, new Model(i == 1, this),
+                                  "mainModel", "field_77045_g");
+                      }
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] emotes indisponiveis: " + e);
+                  }
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.phase != TickEvent.Phase.END || mc.thePlayer == null) return;
+                  if (!installed) {
+                      installed = true;
+                      install();
+                  }
+                  if (current < 0 || mc.currentScreen instanceof EmotesGui) return;
+                  boolean moving = mc.thePlayer.movementInput.moveForward != 0 || mc.thePlayer.movementInput.moveStrafe != 0
+                          || mc.thePlayer.movementInput.jump || mc.thePlayer.isSwingInProgress;
+                  if (moving || System.currentTimeMillis() - started > 5000) stop();
+              }
+
+              @SubscribeEvent
+              public void onKey(InputEvent.KeyInputEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (mc.currentScreen != null || mc.thePlayer == null || !Keyboard.getEventKeyState()) return;
+                  int key = Keyboard.getEventKey();
+                  if (key == 0) return;
+                  if (key == (int) o("Abrir menu")) mc.displayGuiScreen(new EmotesGui(manager, this, null));
+                  else if (key == (int) o("Tecla 1")) play((int) o("Emote 1"));
+                  else if (key == (int) o("Tecla 2")) play((int) o("Emote 2"));
+                  else if (key == (int) o("Tecla 3")) play((int) o("Emote 3"));
+              }
+
+              @Override protected void onDisable() { stop(); }
+
+              /** Modelo normal do jogador, com poses extras quando ha um emote. */
+              private static final class Model extends ModelPlayer {
+                  private final Emotes owner;
+
+                  Model(boolean slim, Emotes owner) {
+                      super(0.0F, slim);
+                      this.owner = owner;
+                  }
+
+                  private boolean active(Entity entity) {
+                      return owner.current >= 0 && entity == Minecraft.getMinecraft().thePlayer;
+                  }
+
+                  private float time() {
+                      return (System.currentTimeMillis() - owner.started) / 1000F;
+                  }
+
+                  @Override
+                  public void render(Entity entity, float swing, float amount, float age, float yaw, float pitch, float scale) {
+                      if (!active(entity)) {
+                          super.render(entity, swing, amount, age, yaw, pitch, scale);
+                          return;
+                      }
+                      float t = time();
+                      int e = owner.current;
+                      GlStateManager.pushMatrix();
+                      if (e == 8) GlStateManager.rotate(t * 300, 0, 1, 0);
+                      if (e == 9 || e == 2) GlStateManager.translate(0, -Math.abs(Math.sin(t * 6)) * 0.3, 0);
+                      if (e == 3) GlStateManager.rotate(((int) (t * 4) % 2 == 0 ? 20 : -20), 0, 1, 0);
+                      if (e == 5) GlStateManager.translate(Math.sin(t * 9) * 0.08, 0, 0);
+                      if (e == 11) GlStateManager.rotate((float) Math.sin(t * 8) * 15, 0, 0, 1);
+                      if (e == 6) {
+                          float bend = Math.min(1F, (float) Math.sin(Math.min(t, 3.1F)) * 1.4F);
+                          GlStateManager.translate(0, 0.75F, 0);
+                          GlStateManager.rotate(Math.max(0, bend) * 45, 1, 0, 0);
+                          GlStateManager.translate(0, -0.75F, 0);
+                      }
+                      super.render(entity, swing, amount, age, yaw, pitch, scale);
+                      GlStateManager.popMatrix();
+                  }
+
+                  private static void set(ModelRenderer part, float x, float y, float z) {
+                      part.rotateAngleX = x;
+                      part.rotateAngleY = y;
+                      part.rotateAngleZ = z;
+                  }
+
+                  @Override
+                  public void setRotationAngles(float swing, float amount, float age, float yaw, float pitch, float scale,
+                          Entity entity) {
+                      super.setRotationAngles(swing, amount, age, yaw, pitch, scale, entity);
+                      if (!active(entity)) return;
+                      float t = time(), s = (float) Math.sin(t * 8), c = (float) Math.cos(t * 8);
+                      switch (owner.current) {
+                          case 0: set(bipedRightArm, -0.2F, 0, 2.5F + s * 0.4F); break;
+                          case 1:
+                              set(bipedRightArm, -1.4F, -0.4F + s * 0.3F, 0);
+                              set(bipedLeftArm, -1.4F, 0.4F - s * 0.3F, 0);
+                              break;
+                          case 2:
+                              set(bipedRightArm, -0.2F, 0, 2.6F);
+                              set(bipedLeftArm, -0.2F, 0, -2.6F);
+                              break;
+                          case 3: {
+                              float q = (int) (t * 4) % 2 == 0 ? -1.55F : 0F;
+                              set(bipedRightArm, q, 0, 0.1F);
+                              set(bipedLeftArm, -1.55F - q, 0, -0.1F);
+                              break;
+                          }
+                          case 4:
+                              set(bipedRightArm, -1.7F, -1.1F, 0);
+                              set(bipedLeftArm, -0.4F, 0, -2.0F);
+                              set(bipedHead, 0.5F, 0.5F, 0);
+                              break;
+                          case 5:
+                              set(bipedRightArm, c * 0.5F, 0, 0.4F + s * 0.9F);
+                              set(bipedLeftArm, -c * 0.5F, 0, -0.4F + s * 0.9F);
+                              break;
+                          case 6: set(bipedRightArm, -0.9F, -0.9F, 0); break;
+                          case 7: set(bipedRightArm, -2.4F, -0.7F, 0); break;
+                          case 8:
+                              set(bipedRightArm, 0, 0, 1.5F);
+                              set(bipedLeftArm, 0, 0, -1.5F);
+                              break;
+                          case 9:
+                              set(bipedRightArm, -2.8F, 0, s * 0.3F);
+                              set(bipedLeftArm, -2.8F, 0, -s * 0.3F);
+                              break;
+                          case 10: set(bipedRightArm, -1.57F, 0, 0); break;
+                          default:
+                              set(bipedHead, s * 0.3F, 0, c * 0.5F);
+                              set(bipedRightArm, s * 2F, 0, 1.0F);
+                              set(bipedLeftArm, -s * 2F, 0, -1.0F);
+                              set(bipedRightLeg, c * 0.6F, 0, 0.2F);
+                              set(bipedLeftLeg, -c * 0.6F, 0, -0.2F);
+                              break;
+                      }
+                      // camadas externas da skin acompanham
+                      copyModelAngles(bipedHead, bipedHeadwear);
+                      copyModelAngles(bipedRightArm, bipedRightArmwear);
+                      copyModelAngles(bipedLeftArm, bipedLeftArmwear);
+                      copyModelAngles(bipedRightLeg, bipedRightLegwear);
+                      copyModelAngles(bipedLeftLeg, bipedLeftLegwear);
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/EmotesGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import net.minecraft.client.gui.GuiScreen;
+          import net.minecraft.client.gui.inventory.GuiInventory;
+
+          public class EmotesGui extends GuiScreen {
+              private final ModuleManager manager;
+              private final Emotes emotes;
+              private final GuiScreen parent;
+              private final long opened = System.currentTimeMillis();
+
+              public EmotesGui(ModuleManager manager, Emotes emotes, GuiScreen parent) {
+                  this.manager = manager;
+                  this.emotes = emotes;
+                  this.parent = parent;
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  drawRect(0, 0, width, height, 0x60000000);
+                  int x = width / 2 - 150, y = height / 2 - 90;
+                  UI.panel(x, y, 300, 180);
+                  UI.text("EMOTES", x + 10, y + 8, 1F, UI.ACCENT);
+                  for (int i = 0; i < Emotes.NAMES.length; i++) {
+                      UI.button(Emotes.NAMES[i], x + 110 + (i % 2) * 92, y + 22 + (i / 2) * 22, 88, 18, mx, my);
+                  }
+                  UI.round(x + 8, y + 22, 94, 128, UI.CARD);
+                  if (mc.thePlayer != null) {
+                      GuiInventory.drawEntityOnScreen(x + 55, y + 138, 50, 0F, 0F, mc.thePlayer);
+                  } else {
+                      UI.center("Previa dentro", x + 55, y + 70, 0.7F, UI.MUTED);
+                      UI.center("de um mundo", x + 55, y + 82, 0.7F, UI.MUTED);
+                  }
+                  UI.button("Usar no jogo", x + 110, y + 156, 88, 18, mx, my);
+                  UI.button("Parar", x + 202, y + 156, 88, 18, mx, my);
+                  UI.button("Voltar", x + 8, y + 156, 94, 18, mx, my);
+                  UI.curtain(width, height, opened);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  int x = width / 2 - 150, y = height / 2 - 90;
+                  for (int i = 0; i < Emotes.NAMES.length; i++) {
+                      if (UI.over(mx, my, x + 110 + (i % 2) * 92, y + 22 + (i / 2) * 22, 88, 18) && mc.thePlayer != null) {
+                          if (!emotes.isEnabled()) manager.toggle(emotes);
+                          emotes.play(i);
+                      }
+                  }
+                  if (UI.over(mx, my, x + 110, y + 156, 88, 18)) {
+                      int chosen = emotes.current;
+                      mc.displayGuiScreen(null);
+                      if (chosen >= 0) emotes.play(chosen);
+                  }
+                  if (UI.over(mx, my, x + 202, y + 156, 88, 18)) emotes.stop();
+                  if (UI.over(mx, my, x + 8, y + 156, 94, 18)) {
+                      emotes.stop();
+                      mc.displayGuiScreen(parent);
+                  }
+              }
+
+              @Override
+              public boolean doesGuiPauseGame() {
+                  return false;
               }
           }
           FIM
@@ -1561,6 +1903,74 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/HitColor.java <<'FIM'
+          package com.client.pvp;
+
+          import java.awt.Color;
+          import java.util.WeakHashMap;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.entity.EntityLivingBase;
+          import net.minecraftforge.client.event.RenderLivingEvent;
+          import net.minecraftforge.fml.common.eventhandler.EventPriority;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+
+          /**
+           * Tinge o modelo de quem levou dano. O vermelho original e desligado so durante
+           * o desenho; hitbox e combate nao mudam.
+           */
+          public class HitColor extends Module {
+              private static final int[] PRESETS = {0xFF2020, 0x30FF60, 0x3080FF, 0xFFE030, 0xB040FF, 0x101010};
+              private final WeakHashMap<EntityLivingBase, Long> hits = new WeakHashMap<EntityLivingBase, Long>();
+              private int saved = -1;
+              private EntityLivingBase current;
+
+              public HitColor() { super("Hit Color", Category.VISUAL); }
+
+              /** Cor final (RGB) ja com saturacao e intensidade: serve tambem para a previa. */
+              public int tint() {
+                  int i = (int) o("Cor");
+                  int c = i < PRESETS.length ? PRESETS[i] : (int) o("R") << 16 | (int) o("G") << 8 | (int) o("B");
+                  float[] hsb = Color.RGBtoHSB(c >> 16 & 255, c >> 8 & 255, c & 255, null);
+                  c = Color.HSBtoRGB(hsb[0], Math.min(1F, hsb[1] * o("Saturacao %") / 100F), hsb[2]);
+                  float k = o("Intensidade %") / 100F;
+                  int r = (int) (255 + ((c >> 16 & 255) - 255) * k), g = (int) (255 + ((c >> 8 & 255) - 255) * k),
+                          b = (int) (255 + ((c & 255) - 255) * k);
+                  return r << 16 | g << 8 | b;
+              }
+
+              @SubscribeEvent(priority = EventPriority.LOWEST)
+              public void onPre(RenderLivingEvent.Pre e) {
+                  EntityLivingBase en = e.entity;
+                  if (en.deathTime > 0) return;
+                  if (en.hurtTime > 0 && en.hurtTime >= en.maxHurtTime - 2) hits.put(en, System.currentTimeMillis());
+                  saved = en.hurtTime;
+                  current = en;
+                  en.hurtTime = 0;
+                  Long at = hits.get(en);
+                  if (at != null && System.currentTimeMillis() - at < o("Duracao ms")) {
+                      int c = tint();
+                      GlStateManager.color((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, 1F);
+                  }
+              }
+
+              @SubscribeEvent(priority = EventPriority.HIGHEST)
+              public void onPost(RenderLivingEvent.Post e) {
+                  restore();
+                  GlStateManager.color(1F, 1F, 1F, 1F);
+              }
+
+              private void restore() {
+                  if (current != null && saved >= 0) current.hurtTime = saved;
+                  current = null;
+                  saved = -1;
+              }
+
+              @Override protected void onDisable() {
+                  restore();
+                  hits.clear();
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/HubGui.java <<'FIM'
           package com.client.pvp;
 
@@ -1570,7 +1980,7 @@ jobs:
           /** Aba SETTINGS: atalhos para as outras telas. */
           public class HubGui extends GuiScreen {
               private static final String[] NAMES = {"Cosmeticos (K)", "Desempenho", "Monitor de FPS", "Cores e sons",
-                      "Chat Editor", "HUD do Minecraft", "Waypoints", "Voltar"};
+                      "Chat Editor", "HUD do Minecraft", "Waypoints", "Emotes (G)", "Voltar"};
               private final ModuleManager manager;
               private final GuiScreen parent;
 
@@ -1582,15 +1992,15 @@ jobs:
               @Override
               public void drawScreen(int mx, int my, float t) {
                   drawRect(0, 0, width, height, 0x90000000);
-                  int x = width / 2 - 100, y = height / 2 - 107;
-                  UI.panel(x, y, 200, 213);
+                  int x = width / 2 - 100, y = height / 2 - 118;
+                  UI.panel(x, y, 200, 236);
                   UI.center("SETTINGS", width / 2, y + 8, 1F, UI.ACCENT);
                   for (int i = 0; i < NAMES.length; i++) UI.button(NAMES[i], x + 15, y + 24 + i * 23, 170, 19, mx, my);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  int x = width / 2 - 100, y = height / 2 - 107;
+                  int x = width / 2 - 100, y = height / 2 - 118;
                   for (int i = 0; i < NAMES.length; i++) {
                       if (!UI.over(mx, my, x + 15, y + 24 + i * 23, 170, 19)) continue;
                       if (i == 0) mc.displayGuiScreen(new CosmeticsGui(manager, this));
@@ -1600,7 +2010,8 @@ jobs:
                       if (i == 4) mc.displayGuiScreen(new ChatEditorGui(manager, (ChatMod) manager.find("Chat")));
                       if (i == 5) mc.displayGuiScreen(new VanillaHudGui(manager));
                       if (i == 6) mc.displayGuiScreen(new WaypointsGui(manager, this));
-                      if (i == 7) mc.displayGuiScreen(parent);
+                      if (i == 7) mc.displayGuiScreen(new EmotesGui(manager, (Emotes) manager.find("Emotes"), this));
+                      if (i == 8) mc.displayGuiScreen(parent);
                   }
               }
 
@@ -1845,6 +2256,7 @@ jobs:
                   add("Blocos Especiais Proximos", 7, "Placas e baus perto", "r 3 7 10 7;l 3 7 4 4;l 4 4 12 4;l 12 4 13 7;l 7 9 9 9");
                   add("Resolucao Esticada", 1, "Tela esticada", "l 1 4 15 4;l 15 4 15 12;l 15 12 1 12;l 1 12 1 4;l 4 8 12 8;l 4 8 6 6;l 4 8 6 10;l 12 8 10 6;l 12 8 10 10");
                   add("Sem Mipmap", 7, "Texturas mais leves", "r 2 2 7 7;r 10 10 4 4;l 3 14 14 3");
+                  add("Emotes", 1, "Dancas e gestos", "d 8 3 2;l 8 5 8 10;l 8 7 3 3;l 8 7 13 4;l 8 10 4 15;l 8 10 12 14");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2396,15 +2808,12 @@ jobs:
           package com.client.pvp;
 
           import net.minecraft.client.Minecraft;
-          import net.minecraft.client.gui.Gui;
-          import net.minecraft.client.gui.ScaledResolution;
           import net.minecraft.client.renderer.GlStateManager;
           import net.minecraft.client.renderer.RenderGlobal;
           import net.minecraft.util.BlockPos;
           import net.minecraft.util.MovingObjectPosition;
           import net.minecraftforge.client.event.ClientChatReceivedEvent;
           import net.minecraftforge.client.event.DrawBlockHighlightEvent;
-          import net.minecraftforge.client.event.RenderGameOverlayEvent;
           import net.minecraftforge.client.event.RenderWorldLastEvent;
           import net.minecraftforge.event.entity.player.AttackEntityEvent;
           import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -2441,29 +2850,6 @@ jobs:
                   GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
                   GlStateManager.disableBlend();
                   GlStateManager.enableTexture2D();
-              }
-
-              public static class Crosshair extends Module {
-                  public Crosshair() { super("Crosshair", Category.VISUAL); }
-                  @SubscribeEvent
-                  public void onRender(RenderGameOverlayEvent.Pre e) {
-                      if (e.type != RenderGameOverlayEvent.ElementType.CROSSHAIRS) return;
-                      e.setCanceled(true);
-                      ScaledResolution r = new ScaledResolution(mc());
-                      int x = r.getScaledWidth() / 2, y = r.getScaledHeight() / 2;
-                      int c = 0xFF000000 | COLORS[color];
-                      GlStateManager.pushMatrix();
-                      GlStateManager.translate(x, y, 0);
-                      GlStateManager.scale(scale, scale, 1);
-                      GlStateManager.translate(-x, -y, 0);
-                      int len = (int) o("Comprimento"), gap = (int) o("Espaco");
-                      if (is("Ponto central")) Gui.drawRect(x, y, x + 1, y + 1, c);
-                      Gui.drawRect(x - gap - len, y, x - gap, y + 1, c);
-                      Gui.drawRect(x + gap + 1, y, x + gap + len + 1, y + 1, c);
-                      Gui.drawRect(x, y - gap - len, x + 1, y - gap, c);
-                      Gui.drawRect(x, y + gap + 1, x + 1, y + gap + len + 1, c);
-                      GlStateManager.popMatrix();
-                  }
               }
 
               public static class BlockOverlay extends Module {
@@ -2826,30 +3212,6 @@ jobs:
                   }
               }
 
-              /** Versao simples: contorno colorido em quem levou dano. */
-              public static class HitColor extends Module {
-                  public HitColor() { super("Hit Color", Category.VISUAL); color = 4; }
-                  @SubscribeEvent
-                  public void onWorld(RenderWorldLastEvent e) {
-                      Minecraft mc = Minecraft.getMinecraft();
-                      int c = COLORS[color];
-                      GlStateManager.disableTexture2D();
-                      GlStateManager.disableLighting();
-                      GL11.glLineWidth(o("Espessura"));
-                      GlStateManager.color((c >> 16 & 255) / 255F, (c >> 8 & 255) / 255F, (c & 255) / 255F, 1);
-                      for (Entity en : mc.theWorld.loadedEntityList) {
-                          if (en != mc.thePlayer && en instanceof EntityLivingBase && ((EntityLivingBase) en).hurtTime > 0
-                                  && !en.isInvisible()) {
-                              RenderGlobal.drawSelectionBoundingBox(en.getEntityBoundingBox().offset(
-                                      -mc.getRenderManager().viewerPosX, -mc.getRenderManager().viewerPosY,
-                                      -mc.getRenderManager().viewerPosZ));
-                          }
-                      }
-                      GL11.glLineWidth(1.0F);
-                      GlStateManager.color(1, 1, 1, 1);
-                      GlStateManager.enableTexture2D();
-                  }
-              }
           }
           FIM
           cat > src/main/java/com/client/pvp/Mods5.java <<'FIM'
@@ -3485,11 +3847,37 @@ jobs:
                           && org.lwjgl.input.Mouse.getEventButtonState()) Theme.sound(0);
               }
 
+              private String notice;
+              private long noticeAt;
+
+              @SubscribeEvent
+              public void onNotice(RenderGameOverlayEvent.Text event) {
+                  long age = System.currentTimeMillis() - noticeAt;
+                  if (notice == null || age > 1600) return;
+                  Minecraft mc = Minecraft.getMinecraft();
+                  int w = mc.fontRendererObj.getStringWidth(notice) + 16;
+                  float in = Math.min(1F, Math.min(age, 1600 - age) / 200F);
+                  int x = new net.minecraft.client.gui.ScaledResolution(mc).getScaledWidth() - (int) (w * in) - 4;
+                  UI.round(x, 30, w, 16, 0xE0111820);
+                  mc.fontRendererObj.drawStringWithShadow(notice, x + 8, 34, Theme.accent);
+              }
+
+              @SubscribeEvent
+              public void onClose(net.minecraftforge.client.event.GuiOpenEvent event) {
+                  net.minecraft.client.gui.GuiScreen old = Minecraft.getMinecraft().currentScreen;
+                  if (event.gui == null && old != null && old.getClass().getName().startsWith("com.client.pvp")) Theme.sound(3);
+              }
+
               @SubscribeEvent
               public void onKey(InputEvent.KeyInputEvent event) {
                   if (!Keyboard.getEventKeyState() || Minecraft.getMinecraft().currentScreen != null) return;
                   for (Module module : modules) {
-                      if (module.key != 0 && module.key == Keyboard.getEventKey()) toggle(module);
+                      if (module.key != 0 && module.key == Keyboard.getEventKey()) {
+                          toggle(module);
+                          notice = module.name + (module.isEnabled() ? " ligado" : " desligado");
+                          noticeAt = System.currentTimeMillis();
+                          Theme.sound(module.isEnabled() ? 1 : 2);
+                      }
                   }
               }
           }
@@ -3659,8 +4047,24 @@ jobs:
                   if (n.equals("Zoom (tecla C)")) { s(m, "Campo de visao", 10, 60, 30); f(m, "Suave", true); k(m, "Segurar", 46); }
                   if (n.equals("Fullbright")) s(m, "Brilho %", 100, 1500, 1000);
                   if (n.equals("FOV Changer")) s(m, "Campo de visao", 30, 120, 100);
-                  if (n.equals("Crosshair")) { s(m, "Comprimento", 1, 10, 4); s(m, "Espaco", 0, 8, 2); f(m, "Ponto central", false); }
-                  if (n.equals("Block Overlay") || n.equals("Chunk Borders") || n.equals("Hit Color")) s(m, "Espessura", 1, 6, 2);
+                  if (n.equals("Crosshair")) {
+                      c(m, "Modelo", 0, "Classica", "Pequena", "Minimalista", "Circular", "Cruz", "Ponto central", "Competitiva",
+                              "Dinamica", "Quadrada", "Personalizada");
+                      s(m, "Comprimento", 1, 12, 5); s(m, "Espaco", 0, 8, 2); s(m, "Espessura", 1, 4, 1);
+                      s(m, "Opacidade %", 10, 100, 100); f(m, "Contorno", false); f(m, "Ponto central", false);
+                  }
+                  if (n.equals("Hit Color")) {
+                      c(m, "Cor", 0, "Vermelho", "Verde", "Azul", "Amarelo", "Roxo", "Escuro", "RGB");
+                      s(m, "R", 0, 255, 255); s(m, "G", 0, 255, 32); s(m, "B", 0, 255, 32);
+                      s(m, "Intensidade %", 10, 100, 70); s(m, "Saturacao %", 0, 200, 100); s(m, "Duracao ms", 100, 1000, 500);
+                  }
+                  if (n.equals("Emotes")) {
+                      k(m, "Abrir menu", 34);
+                      k(m, "Tecla 1", 0); c(m, "Emote 1", 0, Emotes.NAMES);
+                      k(m, "Tecla 2", 0); c(m, "Emote 2", 2, Emotes.NAMES);
+                      k(m, "Tecla 3", 0); c(m, "Emote 3", 5, Emotes.NAMES);
+                  }
+                  if (n.equals("Block Overlay") || n.equals("Chunk Borders")) s(m, "Espessura", 1, 6, 2);
                   if (n.equals("Particles")) c(m, "Nivel", 1, "Reduzidas", "Minimas");
                   if (n.equals("MiniMap")) { s(m, "Tamanho %", 50, 200, 100); c(m, "Canto", 0, "Direita", "Esquerda"); s(m, "Atualizar (s)", 1, 5, 1); }
                   if (n.equals("Waypoints")) { k(m, "Marcar local", 48); f(m, "Mostrar distancia", true); }
@@ -4398,7 +4802,7 @@ jobs:
 
               private boolean colored() {
                   String n = module.name;
-                  return module.isHud() || n.equals("Crosshair") || n.equals("Scoreboard") || n.equals("Hit Color")
+                  return module.isHud() || n.equals("Crosshair") || n.equals("Scoreboard")
                           || n.equals("Block Overlay") || n.equals("Chunk Borders");
               }
 
@@ -4485,6 +4889,14 @@ jobs:
                   }
                   if (module.name.equals("MotionBlur")) {
                       UI.text(PostEffects.status, x + 10, y + h - 31, Math.min(0.55F, 210F / Math.max(1, fontRendererObj.getStringWidth(PostEffects.status))), UI.MUTED);
+                  }
+                  if (module instanceof Crosshair) {
+                      UI.round(x + 236, y, 48, 48, 0xF0303840);
+                      ((Crosshair) module).draw(x + 260, y + 24);
+                  }
+                  if (module instanceof HitColor) {
+                      UI.round(x + 236, y, 48, 60, 0xF0303840);
+                      drawRect(x + 248, y + 8, x + 272, y + 52, 0xFF000000 | ((HitColor) module).tint());
                   }
                   UI.button("Restaurar padrao", x + 10, y + h - 22, 102, 16, mx, my);
                   UI.button("Voltar", x + 118, y + h - 22, 102, 16, mx, my);
@@ -4596,11 +5008,12 @@ jobs:
               public static final String[] NAMES = {"Bedlay", "Neon Blue", "Cyberpunk", "Purple", "Dark Tech", "Black&White"};
               private static final int[][] PRESETS = {{0x19C3F5, 0x111820}, {0x2979FF, 0x050A24}, {0xFCEE0A, 0x1A0B2E},
                       {0xB26CFF, 0x140A24}, {0x00FFA3, 0x07100E}, {0xE8E8E8, 0x101010}};
-              public static final String[] PACKS = {"Digital", "Suave", "Retro"};
+              public static final String[] PACKS = {"Digital", "Suave", "Retro", "Fofinho"};
               private static final String[][] SOUNDS = {{"note.hat", "random.orb", "note.pling"},
-                      {"gui.button.press", "note.harp", "note.harp"}, {"random.click", "random.pop", "random.orb"}};
+                      {"gui.button.press", "note.harp", "note.harp"}, {"random.click", "random.pop", "random.orb"},
+                      {"note.pling", "random.pop", "random.orb"}};
 
-              public static int accent = 0x19C3F5, back = 0x111820, alpha = 95, speed = 100, volume = 50, pack = 0;
+              public static int accent = 0x19C3F5, back = 0x111820, alpha = 95, speed = 100, volume = 50, pack = 3;
               public static boolean sounds = true, effects = true;
               private static Configuration config;
 
@@ -4611,7 +5024,7 @@ jobs:
                   alpha = c.get("ui11", "alpha", alpha).getInt();
                   speed = c.get("ui11", "speed", speed).getInt();
                   volume = c.get("ui11", "volume", volume).getInt();
-                  pack = Math.abs(c.get("ui11", "pack", pack).getInt()) % PACKS.length;
+                  pack = Math.abs(c.get("ui11", "som", pack).getInt()) % PACKS.length;
                   sounds = c.get("ui11", "sounds", true).getBoolean();
                   effects = c.get("ui11", "effects", true).getBoolean();
                   apply();
@@ -4623,7 +5036,7 @@ jobs:
                   config.get("ui11", "alpha", 0).set(alpha);
                   config.get("ui11", "speed", 0).set(speed);
                   config.get("ui11", "volume", 0).set(volume);
-                  config.get("ui11", "pack", 0).set(pack);
+                  config.get("ui11", "som", 0).set(pack);
                   config.get("ui11", "sounds", true).set(sounds);
                   config.get("ui11", "effects", true).set(effects);
                   config.save();
@@ -4652,7 +5065,7 @@ jobs:
               public static void sound(int kind) {
                   if (!sounds || volume == 0) return;
                   Minecraft.getMinecraft().getSoundHandler().playSound(
-                          new Beep(SOUNDS[pack][kind], volume / 100F, kind == 0 ? 1.6F : kind == 1 ? 1.2F : 0.9F));
+                          new Beep(SOUNDS[pack][kind == 3 ? 0 : kind], volume / 100F, pack == 3 ? (kind == 0 ? 2.0F : kind == 1 ? 1.7F : kind == 2 ? 1.3F : 0.7F) : kind == 0 ? 1.6F : kind == 1 ? 1.2F : 0.9F));
               }
 
               private static final class Beep extends PositionedSound {
@@ -4742,7 +5155,7 @@ jobs:
                       if (UI.over(mx, my, x + 84, y + 43 + i * 15, 164, 13)) { drag = i; set(mx); }
                   }
                   if (UI.over(mx, my, x + 10, y + 186, 92, 18)) { Theme.sounds = !Theme.sounds; }
-                  if (UI.over(mx, my, x + 104, y + 186, 92, 18)) { Theme.pack = (Theme.pack + 1) % 3; Theme.sound(1); }
+                  if (UI.over(mx, my, x + 104, y + 186, 92, 18)) { Theme.pack = (Theme.pack + 1) % Theme.PACKS.length; Theme.sound(1); }
                   if (UI.over(mx, my, x + 198, y + 186, 92, 18)) Theme.effects = !Theme.effects;
                   if (UI.over(mx, my, x + 10, y + 208, 138, 18)) {
                       Theme.preset(0);
@@ -4896,7 +5309,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.4  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.5  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5419,12 +5832,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.4","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.5","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.4/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.5/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
