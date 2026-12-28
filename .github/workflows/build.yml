@@ -138,35 +138,68 @@ jobs:
           cat > src/main/java/com/client/pvp/Benchmark.java <<'FIM'
           package com.client.pvp;
 
+          import java.lang.management.GarbageCollectorMXBean;
+          import java.lang.management.ManagementFactory;
           import java.util.Arrays;
 
-          /** Grava 60 segundos de jogo (menus nao contam) e guarda media, 1% low e minimo. */
+          /** Grava o jogo (menus nao contam): media, lows, travadas, GC e memoria do periodo. */
           public final class Benchmark {
-              private static final float[] SAMPLES = new float[60000];
-              private static int count;
+              private static final float[] SAMPLES = new float[90000];
+              private static int count, seconds, stutters;
               private static float total;
+              private static long gcTimes, gcMillis, memory;
               public static boolean running;
 
-              public static void start() {
+              public static void start(int length) {
                   count = 0;
                   total = 0;
+                  stutters = 0;
+                  memory = 0;
+                  seconds = length;
+                  long[] gc = gc();
+                  gcTimes = gc[0];
+                  gcMillis = gc[1];
                   running = true;
+              }
+
+              private static long[] gc() {
+                  long times = 0, ms = 0;
+                  try {
+                      for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) {
+                          times += Math.max(0, b.getCollectionCount());
+                          ms += Math.max(0, b.getCollectionTime());
+                      }
+                  } catch (Throwable ignored) {
+                      // sem acesso: fica zero
+                  }
+                  return new long[] {times, ms};
+              }
+
+              private static int low(float[] sorted, float part) {
+                  int n = Math.max(1, (int) (sorted.length * part));
+                  float sum = 0;
+                  for (int i = sorted.length - n; i < sorted.length; i++) sum += sorted[i];
+                  return Math.round(n * 1000F / sum);
               }
 
               /** ms = tempo do ultimo quadro. Devolve true quando o teste termina. */
               public static boolean add(float ms, ModuleManager manager) {
-                  if (!running || ms <= 0 || ms > 1000) return false;
+                  if (!running || ms <= 0 || ms > 2000) return false;
                   if (count < SAMPLES.length) SAMPLES[count++] = ms;
                   total += ms;
-                  if (total < 60000 && count < SAMPLES.length) return false;
+                  if (ms > 50) stutters++;
+                  if (count % 100 == 0) {
+                      Runtime r = Runtime.getRuntime();
+                      memory = Math.max(memory, (r.totalMemory() - r.freeMemory()) / 1048576);
+                  }
+                  if (total < seconds * 1000F && count < SAMPLES.length) return false;
                   running = false;
                   float[] sorted = Arrays.copyOf(SAMPLES, count);
                   Arrays.sort(sorted);
-                  int one = Math.max(1, count / 100);
-                  float worst = 0;
-                  for (int i = count - one; i < count; i++) worst += sorted[i];
-                  String result = "media " + Math.round(count * 1000F / total) + ", 1% low " + Math.round(one * 1000F / worst)
-                          + ", min " + Math.round(1000F / sorted[count - 1]);
+                  long[] gc = gc();
+                  String result = seconds + "s: media " + Math.round(count * 1000F / total) + ", 1% " + low(sorted, 0.01F)
+                          + ", 0.1% " + low(sorted, 0.001F) + ", travadas " + stutters + ", GC " + (gc[0] - gcTimes) + "x/"
+                          + (gc[1] - gcMillis) + "ms, RAM " + memory + "MB";
                   manager.config.get("bench", "antes", "-").set(manager.config.get("bench", "ultimo", "-").getString());
                   manager.config.get("bench", "ultimo", "-").set(result);
                   manager.config.save();
@@ -524,184 +557,9 @@ jobs:
           cat > src/main/java/com/client/pvp/Classic.java <<'FIM'
           package com.client.pvp;
 
-          import net.minecraft.client.Minecraft;
-          import net.minecraft.client.entity.EntityPlayerSP;
-          import net.minecraft.client.renderer.EntityRenderer;
-          import net.minecraft.client.renderer.GlStateManager;
-          import net.minecraft.client.renderer.ItemRenderer;
-          import net.minecraft.client.renderer.OpenGlHelper;
-          import net.minecraft.client.renderer.RenderHelper;
-          import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
-          import net.minecraft.item.EnumAction;
-          import net.minecraft.item.ItemMap;
-          import net.minecraft.item.ItemStack;
-          import net.minecraft.item.ItemSword;
-          import net.minecraft.item.ItemTool;
-          import net.minecraft.util.BlockPos;
-          import net.minecraft.util.MathHelper;
-          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
-          import net.minecraftforge.fml.common.gameevent.TickEvent;
-          import net.minecraftforge.fml.relauncher.ReflectionHelper;
-
-          /** Animacoes no estilo 1.7: golpe visivel ao bloquear, comer, beber e puxar o arco. */
+          /** Opcoes das animacoes 1.7; o desenho fica em Hands. */
           public class Classic extends Module {
-              private ItemRenderer original, custom;
-
               public Classic() { super("Classic Animations", Category.VISUAL); }
-
-              private void set(ItemRenderer renderer) {
-                  ReflectionHelper.setPrivateValue(EntityRenderer.class, Minecraft.getMinecraft().entityRenderer, renderer,
-                          "itemRenderer", "field_78516_c");
-              }
-
-              @SubscribeEvent
-              public void onTick(TickEvent.ClientTickEvent e) {
-                  if (custom != null || Minecraft.getMinecraft().thePlayer == null) return;
-                  try {
-                      original = ReflectionHelper.getPrivateValue(EntityRenderer.class, Minecraft.getMinecraft().entityRenderer,
-                              "itemRenderer", "field_78516_c");
-                      custom = new Renderer(Minecraft.getMinecraft(), this);
-                      set(custom);
-                  } catch (Exception ex) {
-                      System.out.println("[Bedlayon] animacoes indisponiveis: " + ex);
-                      custom = original;
-                  }
-              }
-
-              @Override protected void onDisable() {
-                  try {
-                      if (original != null) set(original);
-                  } catch (Exception ex) {
-                      System.out.println("[Bedlayon] " + ex);
-                  }
-                  custom = original = null;
-              }
-
-              private static final class Renderer extends ItemRenderer {
-                  private final Minecraft mc;
-                  private final Module options;
-                  private boolean failed;
-                  private java.lang.reflect.Field item, now, before;
-
-                  Renderer(Minecraft mc, Module options) {
-                      super(mc);
-                      this.mc = mc;
-                      this.options = options;
-                  }
-
-                  private boolean wanted(ItemStack stack) {
-                      if (stack.getItem() instanceof ItemSword) return options.is("Aplicar em espadas");
-                      if (stack.getItem() instanceof ItemTool) return options.is("Aplicar em ferramentas");
-                      return options.is("Aplicar em outros itens");
-                  }
-
-                  @Override
-                  public void renderItemInFirstPerson(float partial) {
-                      ItemStack stack = null;
-                      float equip = 0;
-                      if (!failed) {
-                          try {
-                              if (item == null) {
-                                  item = ReflectionHelper.findField(ItemRenderer.class, "itemToRender", "field_78453_b");
-                                  now = ReflectionHelper.findField(ItemRenderer.class, "equippedProgress", "field_78454_c");
-                                  before = ReflectionHelper.findField(ItemRenderer.class, "prevEquippedProgress", "field_78451_d");
-                              }
-                              stack = (ItemStack) item.get(this);
-                              float prev = before.getFloat(this);
-                              equip = 1F - (prev + (now.getFloat(this) - prev) * partial);
-                          } catch (Exception e) {
-                              failed = true;
-                          }
-                      }
-                      EntityPlayerSP p = mc.thePlayer;
-                      if (failed || stack == null || stack.getItem() instanceof ItemMap || !wanted(stack)) {
-                          super.renderItemInFirstPerson(partial);
-                          return;
-                      }
-                      float pitch = p.prevRotationPitch + (p.rotationPitch - p.prevRotationPitch) * partial;
-                      float yaw = p.prevRotationYaw + (p.rotationYaw - p.prevRotationYaw) * partial;
-                      GlStateManager.pushMatrix();
-                      GlStateManager.rotate(pitch, 1, 0, 0);
-                      GlStateManager.rotate(yaw, 0, 1, 0);
-                      RenderHelper.enableStandardItemLighting();
-                      GlStateManager.popMatrix();
-                      int light = mc.theWorld.getCombinedLight(new BlockPos(p.posX, p.posY + p.getEyeHeight(), p.posZ), 0);
-                      OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, light & 65535, light >> 16);
-                      GlStateManager.rotate((p.rotationPitch - (p.prevRenderArmPitch + (p.renderArmPitch - p.prevRenderArmPitch) * partial)) * 0.1F, 1, 0, 0);
-                      GlStateManager.rotate((p.rotationYaw - (p.prevRenderArmYaw + (p.renderArmYaw - p.prevRenderArmYaw) * partial)) * 0.1F, 0, 1, 0);
-                      GlStateManager.enableRescaleNormal();
-                      GlStateManager.pushMatrix();
-                      GlStateManager.translate(options.o("Posicao X") / 100F, options.o("Posicao Y") / 100F, options.o("Posicao Z") / 100F);
-
-                      float swing = p.getSwingProgress(partial);
-                      float power = options.o("Intensidade do golpe %") / 100F;
-                      EnumAction action = p.getItemInUseCount() > 0 ? stack.getItemUseAction() : EnumAction.NONE;
-                      if (action == EnumAction.BLOCK) {
-                          transform(equip, options.is("Bloqueio 1.7") ? swing : 0, power);
-                          GlStateManager.translate(-0.5F, 0.2F, 0F);
-                          GlStateManager.rotate(30, 0, 1, 0);
-                          GlStateManager.rotate(-80, 1, 0, 0);
-                          GlStateManager.rotate(60, 0, 1, 0);
-                      } else if (action == EnumAction.EAT || action == EnumAction.DRINK) {
-                          consume(stack, partial);
-                          boolean hit = options.is(action == EnumAction.EAT ? "Comida 1.7" : "Pocoes 1.7");
-                          transform(equip, hit ? swing : 0, power);
-                      } else if (action == EnumAction.BOW) {
-                          transform(equip, options.is("Arco 1.7") ? swing : 0, power);
-                          bow(stack, partial);
-                      } else {
-                          float root = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
-                          GlStateManager.translate(-0.4F * root * power,
-                                  0.2F * MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI * 2) * power,
-                                  -0.2F * MathHelper.sin(swing * (float) Math.PI) * power);
-                          transform(equip, swing, power);
-                      }
-                      renderItem(p, stack, ItemCameraTransforms.TransformType.FIRST_PERSON);
-                      GlStateManager.popMatrix();
-                      GlStateManager.disableRescaleNormal();
-                      RenderHelper.disableStandardItemLighting();
-                  }
-
-                  private void transform(float equip, float swing, float power) {
-                      GlStateManager.translate(0.56F, -0.52F, -0.71999997F);
-                      GlStateManager.translate(0F, equip * -0.6F, 0F);
-                      GlStateManager.rotate(45, 0, 1, 0);
-                      float a = MathHelper.sin(swing * swing * (float) Math.PI);
-                      float b = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
-                      GlStateManager.rotate(a * -20F * power, 0, 1, 0);
-                      GlStateManager.rotate(b * -20F * power, 0, 0, 1);
-                      GlStateManager.rotate(b * -80F * power, 1, 0, 0);
-                      float size = 0.4F * options.o("Escala %") / 100F;
-                      GlStateManager.scale(size, size, size);
-                  }
-
-                  private void consume(ItemStack stack, float partial) {
-                      float left = mc.thePlayer.getItemInUseCount() - partial + 1F;
-                      float part = left / stack.getMaxItemUseDuration();
-                      float shake = part >= 0.8F ? 0F : MathHelper.abs(MathHelper.cos(left / 4F * (float) Math.PI) * 0.1F);
-                      GlStateManager.translate(0F, shake, 0F);
-                      float k = 1F - (float) Math.pow(part, 27);
-                      GlStateManager.translate(k * 0.6F, k * -0.5F, 0F);
-                      GlStateManager.rotate(k * 90, 0, 1, 0);
-                      GlStateManager.rotate(k * 10, 1, 0, 0);
-                      GlStateManager.rotate(k * 30, 0, 0, 1);
-                  }
-
-                  private void bow(ItemStack stack, float partial) {
-                      GlStateManager.rotate(-18, 0, 0, 1);
-                      GlStateManager.rotate(-12, 0, 1, 0);
-                      GlStateManager.rotate(-8, 1, 0, 0);
-                      GlStateManager.translate(-0.9F, 0.2F, 0F);
-                      float used = stack.getMaxItemUseDuration() - (mc.thePlayer.getItemInUseCount() - partial + 1F);
-                      float pull = used / 20F;
-                      pull = Math.min(1F, (pull * pull + pull * 2F) / 3F);
-                      if (pull > 0.1F) {
-                          GlStateManager.translate(0F, MathHelper.sin((used - 0.1F) * 1.3F) * (pull - 0.1F) * 0.01F, 0F);
-                      }
-                      GlStateManager.translate(0F, 0F, pull * 0.1F);
-                      GlStateManager.scale(1F, 1F, 1F + pull * 0.2F);
-                  }
-              }
           }
           FIM
           cat > src/main/java/com/client/pvp/ClientPvP.java <<'FIM'
@@ -721,7 +579,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.6", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.7", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -819,6 +677,10 @@ jobs:
                   manager.register(new Fps.EntityRange("Quadros Proximos",
                           net.minecraft.entity.item.EntityPainting.class, 0.25, 1.0), false);
                   manager.register(new Classic(), false);
+                  manager.register(new Vegetation.Plain("Mao Esquerda"), false);
+                  manager.register(new Vegetation.Plain("Troca de Item Suave"), false);
+                  manager.register(new InventoryAnim(), false);
+                  MinecraftForge.EVENT_BUS.register(new Hands(manager));
                   MinecraftForge.EVENT_BUS.register(new PostEffects(manager));
                   manager.register(new AntiLag.Auto(manager), false);
                   manager.register(new AntiLag.StillBlocks(), false);
@@ -1942,6 +1804,226 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Hands.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.entity.EntityPlayerSP;
+          import net.minecraft.client.renderer.EntityRenderer;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraft.client.renderer.ItemRenderer;
+          import net.minecraft.client.renderer.OpenGlHelper;
+          import net.minecraft.client.renderer.RenderHelper;
+          import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+          import net.minecraft.item.EnumAction;
+          import net.minecraft.item.ItemMap;
+          import net.minecraft.item.ItemStack;
+          import net.minecraft.item.ItemSword;
+          import net.minecraft.item.ItemTool;
+          import net.minecraft.util.BlockPos;
+          import net.minecraft.util.MathHelper;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+          import org.lwjgl.opengl.GL11;
+
+          /** Troca o desenho do item em primeira pessoa enquanto algum mod de mao estiver ligado. */
+          public class Hands {
+              private final ModuleManager manager;
+              private ItemRenderer original, custom;
+              private boolean failed;
+
+              public Hands(ModuleManager manager) {
+                  this.manager = manager;
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.phase != TickEvent.Phase.END || mc.thePlayer == null || failed) return;
+                  boolean want = manager.find("Classic Animations").isEnabled() || manager.find("Mao Esquerda").isEnabled()
+                          || manager.find("Troca de Item Suave").isEnabled();
+                  if (want == (custom != null)) return;
+                  try {
+                      if (want) {
+                          original = ReflectionHelper.getPrivateValue(EntityRenderer.class, mc.entityRenderer,
+                                  "itemRenderer", "field_78516_c");
+                          custom = new Renderer(mc, manager);
+                          set(custom);
+                      } else {
+                          set(original);
+                          custom = null;
+                      }
+                  } catch (Exception ex) {
+                      failed = true;
+                      System.out.println("[Bedlayon] maos indisponivel: " + ex);
+                  }
+              }
+
+              private void set(ItemRenderer renderer) {
+                  ReflectionHelper.setPrivateValue(EntityRenderer.class, Minecraft.getMinecraft().entityRenderer, renderer,
+                          "itemRenderer", "field_78516_c");
+              }
+
+              static final class Renderer extends ItemRenderer {
+                  private final Minecraft mc;
+                  private final Module options;
+                  private final ModuleManager manager;
+                  private int slot = -1;
+                  private long swapped;
+                  private boolean failed;
+                  private java.lang.reflect.Field item, now, before;
+
+                  Renderer(Minecraft mc, ModuleManager manager) {
+                      super(mc);
+                      this.mc = mc;
+                      this.manager = manager;
+                      this.options = manager.find("Classic Animations");
+                  }
+
+                  /** Mao esquerda (espelho) e troca de item por fora do desenho normal. */
+                  @Override
+                  public void renderItemInFirstPerson(float partial) {
+                      EntityPlayerSP p = mc.thePlayer;
+                      Module hand = manager.find("Mao Esquerda"), swap = manager.find("Troca de Item Suave");
+                      ItemStack held = p.getHeldItem();
+                      boolean left = hand.isEnabled() && !(held != null && held.getItem() instanceof ItemMap);
+                      GlStateManager.pushMatrix();
+                      if (left) {
+                          GlStateManager.scale(-1F, 1F, 1F);
+                          GL11.glCullFace(GL11.GL_FRONT);
+                      }
+                      if (p.inventory.currentItem != slot) {
+                          slot = p.inventory.currentItem;
+                          swapped = System.currentTimeMillis();
+                      }
+                      if (swap.isEnabled()) {
+                          float t = Math.min(1F, (System.currentTimeMillis() - swapped) / swap.o("Duracao ms"));
+                          float rest = (1F - t) * (1F - t);
+                          int style = (int) swap.o("Estilo");
+                          if (style == 0) GlStateManager.translate(0F, -rest * 0.5F, 0F);
+                          else if (style == 1) GlStateManager.translate(rest * 0.6F, 0F, 0F);
+                          else GlStateManager.rotate(rest * 35F, 0F, 0F, 1F);
+                      }
+                      draw(partial);
+                      if (left) GL11.glCullFace(GL11.GL_BACK);
+                      GlStateManager.popMatrix();
+                  }
+
+                  private boolean wanted(ItemStack stack) {
+                      if (stack.getItem() instanceof ItemSword) return options.is("Aplicar em espadas");
+                      if (stack.getItem() instanceof ItemTool) return options.is("Aplicar em ferramentas");
+                      return options.is("Aplicar em outros itens");
+                  }
+
+                  private void draw(float partial) {
+                      ItemStack stack = null;
+                      float equip = 0;
+                      if (!failed) {
+                          try {
+                              if (item == null) {
+                                  item = ReflectionHelper.findField(ItemRenderer.class, "itemToRender", "field_78453_b");
+                                  now = ReflectionHelper.findField(ItemRenderer.class, "equippedProgress", "field_78454_c");
+                                  before = ReflectionHelper.findField(ItemRenderer.class, "prevEquippedProgress", "field_78451_d");
+                              }
+                              stack = (ItemStack) item.get(this);
+                              float prev = before.getFloat(this);
+                              equip = 1F - (prev + (now.getFloat(this) - prev) * partial);
+                          } catch (Exception e) {
+                              failed = true;
+                          }
+                      }
+                      EntityPlayerSP p = mc.thePlayer;
+                      if (failed || !options.isEnabled() || stack == null || stack.getItem() instanceof ItemMap || !wanted(stack)) {
+                          super.renderItemInFirstPerson(partial);
+                          return;
+                      }
+                      float pitch = p.prevRotationPitch + (p.rotationPitch - p.prevRotationPitch) * partial;
+                      float yaw = p.prevRotationYaw + (p.rotationYaw - p.prevRotationYaw) * partial;
+                      GlStateManager.pushMatrix();
+                      GlStateManager.rotate(pitch, 1, 0, 0);
+                      GlStateManager.rotate(yaw, 0, 1, 0);
+                      RenderHelper.enableStandardItemLighting();
+                      GlStateManager.popMatrix();
+                      int light = mc.theWorld.getCombinedLight(new BlockPos(p.posX, p.posY + p.getEyeHeight(), p.posZ), 0);
+                      OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, light & 65535, light >> 16);
+                      GlStateManager.rotate((p.rotationPitch - (p.prevRenderArmPitch + (p.renderArmPitch - p.prevRenderArmPitch) * partial)) * 0.1F, 1, 0, 0);
+                      GlStateManager.rotate((p.rotationYaw - (p.prevRenderArmYaw + (p.renderArmYaw - p.prevRenderArmYaw) * partial)) * 0.1F, 0, 1, 0);
+                      GlStateManager.enableRescaleNormal();
+                      GlStateManager.pushMatrix();
+                      GlStateManager.translate(options.o("Posicao X") / 100F, options.o("Posicao Y") / 100F, options.o("Posicao Z") / 100F);
+
+                      float swing = p.getSwingProgress(partial);
+                      float power = options.o("Intensidade do golpe %") / 100F;
+                      EnumAction action = p.getItemInUseCount() > 0 ? stack.getItemUseAction() : EnumAction.NONE;
+                      if (action == EnumAction.BLOCK) {
+                          transform(equip, options.is("Bloqueio 1.7") ? swing : 0, power);
+                          GlStateManager.translate(-0.5F, 0.2F, 0F);
+                          GlStateManager.rotate(30, 0, 1, 0);
+                          GlStateManager.rotate(-80, 1, 0, 0);
+                          GlStateManager.rotate(60, 0, 1, 0);
+                      } else if (action == EnumAction.EAT || action == EnumAction.DRINK) {
+                          consume(stack, partial);
+                          boolean hit = options.is(action == EnumAction.EAT ? "Comida 1.7" : "Pocoes 1.7");
+                          transform(equip, hit ? swing : 0, power);
+                      } else if (action == EnumAction.BOW) {
+                          transform(equip, options.is("Arco 1.7") ? swing : 0, power);
+                          bow(stack, partial);
+                      } else {
+                          float root = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+                          GlStateManager.translate(-0.4F * root * power,
+                                  0.2F * MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI * 2) * power,
+                                  -0.2F * MathHelper.sin(swing * (float) Math.PI) * power);
+                          transform(equip, swing, power);
+                      }
+                      renderItem(p, stack, ItemCameraTransforms.TransformType.FIRST_PERSON);
+                      GlStateManager.popMatrix();
+                      GlStateManager.disableRescaleNormal();
+                      RenderHelper.disableStandardItemLighting();
+                  }
+
+                  private void transform(float equip, float swing, float power) {
+                      GlStateManager.translate(0.56F, -0.52F, -0.71999997F);
+                      GlStateManager.translate(0F, equip * -0.6F, 0F);
+                      GlStateManager.rotate(45, 0, 1, 0);
+                      float a = MathHelper.sin(swing * swing * (float) Math.PI);
+                      float b = MathHelper.sin(MathHelper.sqrt_float(swing) * (float) Math.PI);
+                      GlStateManager.rotate(a * -20F * power, 0, 1, 0);
+                      GlStateManager.rotate(b * -20F * power, 0, 0, 1);
+                      GlStateManager.rotate(b * -80F * power, 1, 0, 0);
+                      float size = 0.4F * options.o("Escala %") / 100F;
+                      GlStateManager.scale(size, size, size);
+                  }
+
+                  private void consume(ItemStack stack, float partial) {
+                      float left = mc.thePlayer.getItemInUseCount() - partial + 1F;
+                      float part = left / stack.getMaxItemUseDuration();
+                      float shake = part >= 0.8F ? 0F : MathHelper.abs(MathHelper.cos(left / 4F * (float) Math.PI) * 0.1F);
+                      GlStateManager.translate(0F, shake, 0F);
+                      float k = 1F - (float) Math.pow(part, 27);
+                      GlStateManager.translate(k * 0.6F, k * -0.5F, 0F);
+                      GlStateManager.rotate(k * 90, 0, 1, 0);
+                      GlStateManager.rotate(k * 10, 1, 0, 0);
+                      GlStateManager.rotate(k * 30, 0, 0, 1);
+                  }
+
+                  private void bow(ItemStack stack, float partial) {
+                      GlStateManager.rotate(-18, 0, 0, 1);
+                      GlStateManager.rotate(-12, 0, 1, 0);
+                      GlStateManager.rotate(-8, 1, 0, 0);
+                      GlStateManager.translate(-0.9F, 0.2F, 0F);
+                      float used = stack.getMaxItemUseDuration() - (mc.thePlayer.getItemInUseCount() - partial + 1F);
+                      float pull = used / 20F;
+                      pull = Math.min(1F, (pull * pull + pull * 2F) / 3F);
+                      if (pull > 0.1F) {
+                          GlStateManager.translate(0F, MathHelper.sin((used - 0.1F) * 1.3F) * (pull - 0.1F) * 0.01F, 0F);
+                      }
+                      GlStateManager.translate(0F, 0F, pull * 0.1F);
+                      GlStateManager.scale(1F, 1F, 1F + pull * 0.2F);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/HitColor.java <<'FIM'
           package com.client.pvp;
 
@@ -2296,6 +2378,9 @@ jobs:
                   add("Resolucao Esticada", 1, "Tela esticada", "l 1 4 15 4;l 15 4 15 12;l 15 12 1 12;l 1 12 1 4;l 4 8 12 8;l 4 8 6 6;l 4 8 6 10;l 12 8 10 6;l 12 8 10 10");
                   add("Sem Mipmap", 7, "Texturas mais leves", "r 2 2 7 7;r 10 10 4 4;l 3 14 14 3");
                   add("Emotes", 1, "Dancas e gestos", "d 8 3 2;l 8 5 8 10;l 8 7 3 3;l 8 7 13 4;l 8 10 4 15;l 8 10 12 14");
+                  add("Mao Esquerda", 1, "Item na esquerda", "r 3 7 8 7;l 4 7 4 3;l 7 7 7 2;l 10 7 10 3;l 11 10 14 8");
+                  add("Troca de Item Suave", 1, "Anima ao trocar", "r 5 5 6 6;l 2 3 12 3;l 12 3 10 1;l 14 13 4 13;l 4 13 6 15");
+                  add("Inventario Animado", 1, "Abre suave", "l 2 3 14 3;l 14 3 14 13;l 14 13 2 13;l 2 13 2 3;l 2 6 14 6;r 4 8 3 3;r 9 8 3 3");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2357,6 +2442,53 @@ jobs:
                   GlStateManager.color((rgb >> 16 & 255) / 255F, (rgb >> 8 & 255) / 255F, (rgb & 255) / 255F, 1);
                   Gui.drawScaledCustomSizeModalRect(x, y, 0, 0, N, N, size, size, N, N);
                   GlStateManager.color(1, 1, 1, 1);
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/InventoryAnim.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.gui.GuiScreen;
+          import net.minecraft.client.gui.inventory.GuiContainer;
+          import net.minecraft.client.renderer.GlStateManager;
+          import net.minecraftforge.client.event.GuiScreenEvent;
+          import net.minecraftforge.fml.common.eventhandler.EventPriority;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+
+          /** Entrada suave do inventario e dos baus. */
+          public class InventoryAnim extends Module {
+              private GuiScreen screen;
+              private long opened;
+              private boolean pushed;
+
+              public InventoryAnim() { super("Inventario Animado", Category.VISUAL); }
+
+              @SubscribeEvent(priority = EventPriority.LOWEST)
+              public void onPre(GuiScreenEvent.DrawScreenEvent.Pre e) {
+                  if (!(e.gui instanceof GuiContainer)) return;
+                  if (e.gui != screen) {
+                      screen = e.gui;
+                      opened = System.currentTimeMillis();
+                  }
+                  float t = Math.min(1F, (System.currentTimeMillis() - opened) / o("Duracao ms"));
+                  if (t >= 1F) return;
+                  float rest = (1F - t) * (1F - t);
+                  GlStateManager.pushMatrix();
+                  pushed = true;
+                  if (o("Estilo") < 0.5F) {
+                      GlStateManager.translate(0F, rest * 24F, 0F);
+                  } else {
+                      float k = 1F - rest * 0.15F;
+                      GlStateManager.translate(e.gui.width / 2F * (1F - k), e.gui.height / 2F * (1F - k), 0F);
+                      GlStateManager.scale(k, k, 1F);
+                  }
+              }
+
+              @SubscribeEvent(priority = EventPriority.HIGHEST)
+              public void onPost(GuiScreenEvent.DrawScreenEvent.Post e) {
+                  if (!pushed) return;
+                  pushed = false;
+                  GlStateManager.popMatrix();
               }
           }
           FIM
@@ -2438,6 +2570,7 @@ jobs:
                   UI.button("Perfis", left + 66, top + 5, 44, 15, mx, my);
                   UI.button("Cosmeticos", left + 114, top + 5, 58, 15, mx, my);
                   UI.button("Mais", left + 176, top + 5, 36, 15, mx, my);
+                  UI.button("Shaders", left + 216, top + 5, 48, 15, mx, my);
                   UI.round(left + w - 124, top + 4, 118, 17, UI.CARD);
                   search.drawTextBox();
                   if (search.getText().length() == 0) UI.text("Pesquisar mod...", left + w - 118, top + 9, 0.8F, UI.MUTED);
@@ -2488,6 +2621,7 @@ jobs:
                   if (UI.over(mx, my, left + 66, top + 5, 44, 15)) { mc.displayGuiScreen(new ProfilesGui(manager, this)); return; }
                   if (UI.over(mx, my, left + 114, top + 5, 58, 15)) { mc.displayGuiScreen(new CosmeticsGui(manager, this)); return; }
                   if (UI.over(mx, my, left + 176, top + 5, 36, 15)) { mc.displayGuiScreen(new HubGui(manager, this)); return; }
+                  if (UI.over(mx, my, left + 216, top + 5, 48, 15)) { mc.displayGuiScreen(new ShadersGui(manager, this)); return; }
                   for (int i = 0; i < CATS.length; i++) {
                       if (UI.over(mx, my, left + 4, top + 26 + i * 15, 62, 14)) { cat = i; page = 0; filter(); return; }
                   }
@@ -3209,6 +3343,7 @@ jobs:
                   String want = null;
                   if (mc.theWorld != null) {
                       if (manager.find("InventoryBlur").isEnabled() && mc.currentScreen instanceof GuiContainer) want = "blur";
+                      else if (ShadersGui.active.length() > 0) want = ShadersGui.active;
                       else if (manager.find("Saturation").isEnabled()) want = "color_convolve";
                   }
                   if (want == null) {
@@ -3791,6 +3926,7 @@ jobs:
                   config.load();
                   vanilla = new VanillaHud(config);
                   Theme.load(config);
+                  ShadersGui.active = config.get("shader", "ativo", "").getString();
                   WaypointStore.load(config);
                   cosmetics = new Cosmetics(config);
               }
@@ -3831,14 +3967,15 @@ jobs:
               public void onFrame(TickEvent.RenderTickEvent event) {
                   if (event.phase != TickEvent.Phase.START) return;
                   long now = System.nanoTime();
-                  frames[frame] = lastFrame == 0 ? 0 : (now - lastFrame) / 1000000F;
+                  boolean playing = Minecraft.getMinecraft().currentScreen == null;
+                  if (playing) frames[frame] = lastFrame == 0 ? 0 : (now - lastFrame) / 1000000F;
                   if (Minecraft.getMinecraft().currentScreen == null
                           && Benchmark.add((now - lastFrame) / 1000000F, this)) {
                       notice = "Teste pronto! Veja no Monitor de FPS";
                       noticeAt = System.currentTimeMillis();
                       Theme.sound(2);
                   }
-                  frame = (frame + 1) % frames.length;
+                  if (playing) frame = (frame + 1) % frames.length;
                   lastFrame = now;
               }
 
@@ -3939,6 +4076,7 @@ jobs:
 
           /** Numeros medidos neste aparelho; o que nao da para medir e indicado. */
           public class MonitorGui extends GuiScreen {
+              private static final int[] SECONDS = {60, 120, 300};
               private final GuiScreen parent;
               private final ModuleManager manager;
               private final float[] sorted;
@@ -4019,26 +4157,30 @@ jobs:
                   UI.text("Memoria: " + used + " / " + max + " MB", x + 10, y + 162, 0.65F, UI.WHITE);
                   UI.round(x + 130, y + 162, 170, 6, 0xFF080D13);
                   UI.round(x + 130, y + 162, (int) Math.max(4, 170 * used / Math.max(1, max)), 6, UI.ACCENT);
-                  UI.text("Coletor de lixo: " + gc, x + 10, y + 173, 0.65F, UI.WHITE);
+                  UI.text("GC desde que o jogo abriu: " + gc, x + 10, y + 173, 0.65F, UI.WHITE);
                   UI.text("Entidades: " + (mc.theWorld == null ? "fora de um mundo" : mc.theWorld.loadedEntityList.size()),
                           x + 10, y + 184, 0.65F, UI.WHITE);
                   UI.text("Particulas: " + (mc.theWorld == null ? "-" : mc.effectRenderer.getStatistics()),
                           x + 160, y + 184, 0.65F, UI.WHITE);
-                  String result = "Ultimo: " + manager.config.get("bench", "ultimo", "-").getString()
-                          + "  |  Antes: " + manager.config.get("bench", "antes", "-").getString();
-                  UI.text(result, x + 10, y + 196, Math.min(0.65F, 290F / fontRendererObj.getStringWidth(result)), UI.ACCENT);
-                  UI.button("Testar 60 s", x + 50, y + 209, 100, 18, mx, my);
-                  UI.button("Voltar", x + 160, y + 209, 100, 18, mx, my);
+                  String last = "Ultimo: " + manager.config.get("bench", "ultimo", "-").getString();
+                  String before = "Antes: " + manager.config.get("bench", "antes", "-").getString();
+                  UI.text(last, x + 10, y + 193, Math.min(0.55F, 290F / fontRendererObj.getStringWidth(last)), UI.ACCENT);
+                  UI.text(before, x + 10, y + 201, Math.min(0.55F, 290F / fontRendererObj.getStringWidth(before)), UI.MUTED);
+                  for (int i = 0; i < 3; i++) UI.button("Testar " + SECONDS[i] + " s", x + 10 + i * 73, y + 209, 70, 18, mx, my);
+                  UI.button("Voltar", x + 232, y + 209, 68, 18, mx, my);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  int y = height / 2 - 117 + 209;
-                  if (UI.over(mx, my, width / 2 - 105, y, 100, 18)) {
-                      Benchmark.start();
-                      mc.displayGuiScreen(null);
+                  int x = width / 2 - 155, y = height / 2 - 117 + 209;
+                  for (int i = 0; i < 3; i++) {
+                      if (UI.over(mx, my, x + 10 + i * 73, y, 70, 18)) {
+                          Benchmark.start(SECONDS[i]);
+                          mc.displayGuiScreen(null);
+                          return;
+                      }
                   }
-                  if (UI.over(mx, my, width / 2 + 5, y, 100, 18)) mc.displayGuiScreen(parent);
+                  if (UI.over(mx, my, x + 232, y, 68, 18)) mc.displayGuiScreen(parent);
               }
 
               @Override
@@ -4179,6 +4321,8 @@ jobs:
                       s(m, "Distancia", 8, 64, 24); f(m, "Placas", true); f(m, "Baus", true); f(m, "Cabecas", true);
                       f(m, "Banners", true); f(m, "Livro de encantamento", true);
                   }
+                  if (n.equals("Troca de Item Suave")) { c(m, "Estilo", 0, "Subir", "Deslizar", "Girar"); s(m, "Duracao ms", 100, 600, 250); }
+                  if (n.equals("Inventario Animado")) { c(m, "Estilo", 0, "Subir", "Zoom"); s(m, "Duracao ms", 80, 500, 180); }
                   if (m.isHud()) {
                       f(m, "Sombra", true);
                       f(m, "Mostrar rotulo", true);
@@ -5047,6 +5191,67 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/ShadersGui.java <<'FIM'
+          package com.client.pvp;
+
+          import java.io.IOException;
+          import net.minecraft.client.gui.GuiScreen;
+
+          /** Efeitos de tela que ja vem no Minecraft 1.8.9. Um por vez. */
+          public class ShadersGui extends GuiScreen {
+              public static String active = "";
+              private static final String[][] LIST = {
+                  {"", "Nenhum", "Sem efeito (mais FPS)"},
+                  {"fxaa", "FXAA", "Suaviza serrilhado - leve"},
+                  {"desaturate", "Desbotado", "Cores apagadas - leve"},
+                  {"green", "Verde", "Tom esverdeado - leve"},
+                  {"invert", "Invertido", "Cores invertidas - leve"},
+                  {"notch", "Retro", "Pontilhado antigo - leve"},
+                  {"sobel", "Contorno", "So as bordas - medio"}};
+              private final ModuleManager manager;
+              private final GuiScreen parent;
+
+              public ShadersGui(ModuleManager manager, GuiScreen parent) {
+                  this.manager = manager;
+                  this.parent = parent;
+              }
+
+              @Override
+              public void drawScreen(int mx, int my, float t) {
+                  int x = width / 2 - 115, y = height / 2 - 106;
+                  UI.panel(x, y, 230, 212);
+                  UI.text("SHADERS", x + 10, y + 8, 1.1F, UI.ACCENT);
+                  UI.text("Toque para ativar. A previa e o proprio jogo.", x + 10, y + 21, 0.55F, UI.MUTED);
+                  for (int i = 0; i < LIST.length; i++) {
+                      int ry = y + 30 + i * 21;
+                      boolean on = active.equals(LIST[i][0]);
+                      UI.round(x + 8, ry, 214, 19, on || UI.over(mx, my, x + 8, ry, 214, 19) ? UI.HOVER : UI.CARD);
+                      UI.text(LIST[i][1], x + 14, ry + 3, 0.8F, on ? UI.ACCENT : UI.WHITE);
+                      UI.text(LIST[i][2], x + 14, ry + 12, 0.5F, UI.MUTED);
+                      if (on) UI.text("ATIVO", x + 190, ry + 6, 0.7F, UI.ACCENT);
+                  }
+                  UI.button("Voltar", x + 65, y + 188, 100, 17, mx, my);
+              }
+
+              @Override
+              protected void mouseClicked(int mx, int my, int button) throws IOException {
+                  int x = width / 2 - 115, y = height / 2 - 106;
+                  for (int i = 0; i < LIST.length; i++) {
+                      if (UI.over(mx, my, x + 8, y + 30 + i * 21, 214, 19)) {
+                          active = LIST[i][0];
+                          manager.config.get("shader", "ativo", "").set(active);
+                          manager.config.save();
+                      }
+                  }
+                  if (UI.over(mx, my, x + 65, y + 188, 100, 17)) mc.displayGuiScreen(parent);
+              }
+
+              @Override
+              public boolean doesGuiPauseGame() {
+                  return false;
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Theme.java <<'FIM'
           package com.client.pvp;
 
@@ -5362,7 +5567,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.6  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.7  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5885,12 +6090,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.6","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.7","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.6/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.7/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
