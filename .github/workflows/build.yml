@@ -135,6 +135,45 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Benchmark.java <<'FIM'
+          package com.client.pvp;
+
+          import java.util.Arrays;
+
+          /** Grava 60 segundos de jogo (menus nao contam) e guarda media, 1% low e minimo. */
+          public final class Benchmark {
+              private static final float[] SAMPLES = new float[60000];
+              private static int count;
+              private static float total;
+              public static boolean running;
+
+              public static void start() {
+                  count = 0;
+                  total = 0;
+                  running = true;
+              }
+
+              /** ms = tempo do ultimo quadro. Devolve true quando o teste termina. */
+              public static boolean add(float ms, ModuleManager manager) {
+                  if (!running || ms <= 0 || ms > 1000) return false;
+                  if (count < SAMPLES.length) SAMPLES[count++] = ms;
+                  total += ms;
+                  if (total < 60000 && count < SAMPLES.length) return false;
+                  running = false;
+                  float[] sorted = Arrays.copyOf(SAMPLES, count);
+                  Arrays.sort(sorted);
+                  int one = Math.max(1, count / 100);
+                  float worst = 0;
+                  for (int i = count - one; i < count; i++) worst += sorted[i];
+                  String result = "media " + Math.round(count * 1000F / total) + ", 1% low " + Math.round(one * 1000F / worst)
+                          + ", min " + Math.round(1000F / sorted[count - 1]);
+                  manager.config.get("bench", "antes", "-").set(manager.config.get("bench", "ultimo", "-").getString());
+                  manager.config.get("bench", "ultimo", "-").set(result);
+                  manager.config.save();
+                  return true;
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Camera.java <<'FIM'
           package com.client.pvp;
 
@@ -682,7 +721,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.5", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.6", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -3793,6 +3832,12 @@ jobs:
                   if (event.phase != TickEvent.Phase.START) return;
                   long now = System.nanoTime();
                   frames[frame] = lastFrame == 0 ? 0 : (now - lastFrame) / 1000000F;
+                  if (Minecraft.getMinecraft().currentScreen == null
+                          && Benchmark.add((now - lastFrame) / 1000000F, this)) {
+                      notice = "Teste pronto! Veja no Monitor de FPS";
+                      noticeAt = System.currentTimeMillis();
+                      Theme.sound(2);
+                  }
                   frame = (frame + 1) % frames.length;
                   lastFrame = now;
               }
@@ -3979,13 +4024,21 @@ jobs:
                           x + 10, y + 184, 0.65F, UI.WHITE);
                   UI.text("Particulas: " + (mc.theWorld == null ? "-" : mc.effectRenderer.getStatistics()),
                           x + 160, y + 184, 0.65F, UI.WHITE);
-                  UI.text("Uso de CPU: indisponivel com precisao no Android", x + 10, y + 195, 0.65F, UI.MUTED);
-                  UI.button("Voltar", x + 105, y + 209, 100, 18, mx, my);
+                  String result = "Ultimo: " + manager.config.get("bench", "ultimo", "-").getString()
+                          + "  |  Antes: " + manager.config.get("bench", "antes", "-").getString();
+                  UI.text(result, x + 10, y + 196, Math.min(0.65F, 290F / fontRendererObj.getStringWidth(result)), UI.ACCENT);
+                  UI.button("Testar 60 s", x + 50, y + 209, 100, 18, mx, my);
+                  UI.button("Voltar", x + 160, y + 209, 100, 18, mx, my);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  if (UI.over(mx, my, width / 2 - 50, height / 2 - 117 + 209, 100, 18)) mc.displayGuiScreen(parent);
+                  int y = height / 2 - 117 + 209;
+                  if (UI.over(mx, my, width / 2 - 105, y, 100, 18)) {
+                      Benchmark.start();
+                      mc.displayGuiScreen(null);
+                  }
+                  if (UI.over(mx, my, width / 2 + 5, y, 100, 18)) mc.displayGuiScreen(parent);
               }
 
               @Override
@@ -5309,7 +5362,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.5  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.6  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5832,12 +5885,12 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.5","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.6","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.5/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.6/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
