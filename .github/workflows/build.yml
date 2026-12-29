@@ -579,7 +579,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.7", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.8", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -680,6 +680,10 @@ jobs:
                   manager.register(new Vegetation.Plain("Mao Esquerda"), false);
                   manager.register(new Vegetation.Plain("Troca de Item Suave"), false);
                   manager.register(new InventoryAnim(), false);
+                  manager.register(new MouseInput(), false);
+                  manager.register(new HitDelay(), false);
+                  MinecraftForge.EVENT_BUS.register(new Lighting());
+                  ShadersGui.install();
                   MinecraftForge.EVENT_BUS.register(new Hands(manager));
                   MinecraftForge.EVENT_BUS.register(new PostEffects(manager));
                   manager.register(new AntiLag.Auto(manager), false);
@@ -2092,6 +2096,56 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/HitDelay.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.Field;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.entity.EntityPlayerSP;
+          import net.minecraftforge.client.event.MouseEvent;
+          import net.minecraftforge.event.entity.player.AttackEntityEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /**
+           * So visual: o braco responde a cada clique, mesmo durante a trava do jogo apos errar.
+           * Nenhum pacote extra e nenhum ataque a mais.
+           */
+          public class HitDelay extends Module {
+              private Field counter;
+              private boolean failed;
+
+              public HitDelay() { super("No Hit Delay Fix", Category.PVP); }
+
+              @SubscribeEvent
+              public void onClick(MouseEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.button != 0 || !e.buttonstate || mc.currentScreen != null || mc.thePlayer == null) return;
+                  EntityPlayerSP p = mc.thePlayer;
+                  if (is("Animacao em todo clique") && (!p.isSwingInProgress || p.swingProgressInt >= 3)) {
+                      p.swingProgressInt = -1;
+                      p.isSwingInProgress = true;
+                  }
+              }
+
+              @SubscribeEvent
+              public void onAttack(AttackEntityEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (is("Som ao atacar") && e.entityPlayer == mc.thePlayer) mc.thePlayer.playSound("random.orb", 0.3F, 1.8F);
+              }
+
+              @Override public String text() {
+                  if (!is("Diagnostico") || failed) return null;
+                  try {
+                      if (counter == null) counter = ReflectionHelper.findField(Minecraft.class, "leftClickCounter", "field_71429_W");
+                      return "Trava apos errar: " + Math.max(0, counter.getInt(Minecraft.getMinecraft())) + " ticks";
+                  } catch (Exception ex) {
+                      failed = true;
+                      return null;
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/HubGui.java <<'FIM'
           package com.client.pvp;
 
@@ -2381,6 +2435,8 @@ jobs:
                   add("Mao Esquerda", 1, "Item na esquerda", "r 3 7 8 7;l 4 7 4 3;l 7 7 7 2;l 10 7 10 3;l 11 10 14 8");
                   add("Troca de Item Suave", 1, "Anima ao trocar", "r 5 5 6 6;l 2 3 12 3;l 12 3 10 1;l 14 13 4 13;l 4 13 6 15");
                   add("Inventario Animado", 1, "Abre suave", "l 2 3 14 3;l 14 3 14 13;l 14 13 2 13;l 2 13 2 3;l 2 6 14 6;r 4 8 3 3;r 9 8 3 3");
+                  add("Mouse Input Optimization", 2, "Mira sem atraso", "o 8 9 5;l 8 4 8 9;l 8 1 8 3;l 3 9 13 9");
+                  add("No Hit Delay Fix", 2, "Golpe sem atraso visual", "l 3 13 11 5;l 9 3 13 7;l 2 11 5 14;l 1 4 5 4;l 2 7 6 7");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2489,6 +2545,57 @@ jobs:
                   if (!pushed) return;
                   pushed = false;
                   GlStateManager.popMatrix();
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Lighting.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.Field;
+          import java.util.Arrays;
+          import net.minecraft.client.renderer.EntityRenderer;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraftforge.client.event.EntityViewRenderEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /** Muda a cor da iluminacao do jogo pelo lightmap: sem shader e sem custo de FPS. */
+          public class Lighting {
+              public static int mode = 0;
+              private final int[] written = new int[256];
+              private Field colors, texture;
+              private int lastMode;
+              private boolean failed;
+
+              private static int clamp(float v) {
+                  return v > 255F ? 255 : (int) v;
+              }
+
+              @SubscribeEvent
+              public void onFrame(EntityViewRenderEvent.FogColors e) {
+                  if (mode == 0 || failed) return;
+                  try {
+                      if (colors == null) {
+                          colors = ReflectionHelper.findField(EntityRenderer.class, "lightmapColors", "field_78504_Q");
+                          texture = ReflectionHelper.findField(EntityRenderer.class, "lightmapTexture", "field_78513_d");
+                      }
+                      int[] map = (int[]) colors.get(e.renderer);
+                      // ja ajustado neste ciclo: nao aplica duas vezes
+                      if (mode == lastMode && Arrays.equals(map, written)) return;
+                      float mr = mode == 1 ? 1.14F : mode == 2 ? 0.90F : 1.12F;
+                      float mg = mode == 1 ? 1.00F : mode == 2 ? 0.98F : 1.12F;
+                      float mb = mode == 1 ? 0.82F : mode == 2 ? 1.18F : 1.12F;
+                      for (int i = 0; i < 256; i++) {
+                          float r = map[i] >> 16 & 255, g = map[i] >> 8 & 255, b = map[i] & 255;
+                          map[i] = 0xFF000000 | clamp(r * mr) << 16 | clamp(g * mg) << 8 | clamp(b * mb);
+                          written[i] = map[i];
+                      }
+                      lastMode = mode;
+                      ((DynamicTexture) texture.get(e.renderer)).updateDynamicTexture();
+                  } catch (Exception ex) {
+                      failed = true;
+                      System.out.println("[Bedlayon] iluminacao indisponivel: " + ex);
+                  }
               }
           }
           FIM
@@ -3343,7 +3450,6 @@ jobs:
                   String want = null;
                   if (mc.theWorld != null) {
                       if (manager.find("InventoryBlur").isEnabled() && mc.currentScreen instanceof GuiContainer) want = "blur";
-                      else if (ShadersGui.active.length() > 0) want = ShadersGui.active;
                       else if (manager.find("Saturation").isEnabled()) want = "color_convolve";
                   }
                   if (want == null) {
@@ -3926,7 +4032,7 @@ jobs:
                   config.load();
                   vanilla = new VanillaHud(config);
                   Theme.load(config);
-                  ShadersGui.active = config.get("shader", "ativo", "").getString();
+                  Lighting.mode = config.get("shader", "luz", 0).getInt();
                   WaypointStore.load(config);
                   cosmetics = new Cosmetics(config);
               }
@@ -4048,6 +4154,13 @@ jobs:
               public void onClose(net.minecraftforge.client.event.GuiOpenEvent event) {
                   net.minecraft.client.gui.GuiScreen old = Minecraft.getMinecraft().currentScreen;
                   if (event.gui == null && old != null && old.getClass().getName().startsWith("com.client.pvp")) Theme.sound(3);
+              }
+
+              @SubscribeEvent
+              public void onBackground(GuiScreenEvent.DrawScreenEvent.Pre event) {
+                  if (Minecraft.getMinecraft().theWorld == null && event.gui.getClass().getName().startsWith("com.client.pvp")) {
+                      net.minecraft.client.gui.Gui.drawRect(0, 0, event.gui.width, event.gui.height, 0xFF07101C);
+                  }
               }
 
               @SubscribeEvent
@@ -4189,6 +4302,95 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/MouseInput.java <<'FIM'
+          package com.client.pvp;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.entity.EntityPlayerSP;
+          import net.minecraft.util.MouseHelper;
+          import net.minecraftforge.client.event.MouseEvent;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          /**
+           * Corrige o atraso de mira da 1.8.9 (a mira usava a rotacao da cabeca do tick anterior)
+           * e permite sensibilidade separada por eixo. Nao muda a velocidade de ataque.
+           */
+          public class MouseInput extends Module {
+              private MouseHelper own;
+              private boolean smoothed;
+              private int events, rate;
+              private long second;
+
+              public MouseInput() { super("Mouse Input Optimization", Category.PVP); }
+
+              private void sync() {
+                  EntityPlayerSP p = Minecraft.getMinecraft().thePlayer;
+                  if (p == null || !is("Corrigir atraso da mira")) return;
+                  p.rotationYawHead = p.rotationYaw;
+                  p.prevRotationYawHead = p.prevRotationYaw;
+              }
+
+              @SubscribeEvent
+              public void onFrame(TickEvent.RenderTickEvent e) {
+                  if (e.phase == TickEvent.Phase.START) sync();
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (mc.thePlayer == null) return;
+                  if (e.phase == TickEvent.Phase.END) {
+                      sync();
+                      return;
+                  }
+                  if (mc.mouseHelper.getClass() == MouseHelper.class) {
+                      own = new MouseHelper() {
+                          private float restX, restY;
+
+                          @Override
+                          public void mouseXYChange() {
+                              super.mouseXYChange();
+                              float x = deltaX * o("Sensibilidade horizontal %") / 100F + restX;
+                              float y = deltaY * o("Sensibilidade vertical %") / 100F + restY;
+                              deltaX = Math.round(x);
+                              deltaY = Math.round(y);
+                              restX = x - deltaX;
+                              restY = y - deltaY;
+                          }
+                      };
+                      mc.mouseHelper = own;
+                  }
+                  if (is("Camera suave") != smoothed) {
+                      smoothed = is("Camera suave");
+                      mc.gameSettings.smoothCamera = smoothed;
+                  }
+              }
+
+              @SubscribeEvent
+              public void onMouse(MouseEvent e) {
+                  events++;
+              }
+
+              @Override protected void onDisable() {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (mc.mouseHelper == own) mc.mouseHelper = new MouseHelper();
+                  if (smoothed) mc.gameSettings.smoothCamera = false;
+                  smoothed = false;
+              }
+
+              @Override public String text() {
+                  if (!is("Diagnostico")) return null;
+                  if (System.currentTimeMillis() - second >= 1000) {
+                      second = System.currentTimeMillis();
+                      rate = events;
+                      events = 0;
+                  }
+                  int fps = Math.max(1, Minecraft.getDebugFPS());
+                  return "Mouse: " + rate + " eventos/s | quadro " + Math.round(10000F / fps) / 10F + " ms";
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Opt.java <<'FIM'
           package com.client.pvp;
 
@@ -4323,6 +4525,11 @@ jobs:
                   }
                   if (n.equals("Troca de Item Suave")) { c(m, "Estilo", 0, "Subir", "Deslizar", "Girar"); s(m, "Duracao ms", 100, 600, 250); }
                   if (n.equals("Inventario Animado")) { c(m, "Estilo", 0, "Subir", "Zoom"); s(m, "Duracao ms", 80, 500, 180); }
+                  if (n.equals("Mouse Input Optimization")) {
+                      f(m, "Corrigir atraso da mira", true); f(m, "Camera suave", false); f(m, "Diagnostico", false);
+                      s(m, "Sensibilidade horizontal %", 50, 200, 100); s(m, "Sensibilidade vertical %", 50, 200, 100);
+                  }
+                  if (n.equals("No Hit Delay Fix")) { f(m, "Animacao em todo clique", true); f(m, "Som ao atacar", false); f(m, "Diagnostico", false); }
                   if (m.isHud()) {
                       f(m, "Sombra", true);
                       f(m, "Mostrar rotulo", true);
@@ -5194,20 +5401,25 @@ jobs:
           cat > src/main/java/com/client/pvp/ShadersGui.java <<'FIM'
           package com.client.pvp;
 
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
           import java.io.IOException;
+          import net.minecraft.client.Minecraft;
           import net.minecraft.client.gui.GuiScreen;
 
-          /** Efeitos de tela que ja vem no Minecraft 1.8.9. Um por vez. */
+          /** Iluminacao (funciona sem shader) e cinco shaders do OptiFine que vem dentro do client. */
           public class ShadersGui extends GuiScreen {
-              public static String active = "";
-              private static final String[][] LIST = {
-                  {"", "Nenhum", "Sem efeito (mais FPS)"},
-                  {"fxaa", "FXAA", "Suaviza serrilhado - leve"},
-                  {"desaturate", "Desbotado", "Cores apagadas - leve"},
-                  {"green", "Verde", "Tom esverdeado - leve"},
-                  {"invert", "Invertido", "Cores invertidas - leve"},
-                  {"notch", "Retro", "Pontilhado antigo - leve"},
-                  {"sobel", "Contorno", "So as bordas - medio"}};
+              private static final String[] LIGHT = {"Normal", "Luz Dourada", "Luz Fria", "Luz Viva"};
+              private static final String[] LIGHT_INFO = {"Iluminacao do jogo", "Tom quente de fim de tarde",
+                      "Tom azulado e limpo", "Mais claro e colorido"};
+              private static final String[] FILES = {"BADLAY_01_Shadows", "BADLAY_02_Light", "BADLAY_03_Realism",
+                      "BADLAY_04_Ultra", "BADLAY_05_Cinematic"};
+              private static final String[] NAMES = {"01 Shadows", "02 Light", "03 Realism", "04 Ultra", "05 Cinematic"};
+              private static final String[] INFO = {"Sombras - ultra leve", "Sombras e agua - leve", "Raios e oclusao - medio",
+                      "Nuvens - pesado", "Bloom e desfoque - muito pesado"};
+              private static String status = "";
               private final ModuleManager manager;
               private final GuiScreen parent;
 
@@ -5216,34 +5428,91 @@ jobs:
                   this.parent = parent;
               }
 
+              /** Copia os pacotes para a pasta shaderpacks, onde o OptiFine procura. */
+              public static void install() {
+                  File folder = new File(Minecraft.getMinecraft().mcDataDir, "shaderpacks");
+                  folder.mkdirs();
+                  for (String name : FILES) {
+                      try {
+                          InputStream in = ShadersGui.class.getResourceAsStream("/assets/badlayon/shaderpacks/" + name + ".zip");
+                          if (in == null) continue;
+                          OutputStream out = new FileOutputStream(new File(folder, name + ".zip"));
+                          byte[] buffer = new byte[4096];
+                          for (int n = in.read(buffer); n > 0; n = in.read(buffer)) out.write(buffer, 0, n);
+                          out.close();
+                          in.close();
+                      } catch (IOException e) {
+                          System.out.println("[Bedlayon] shader " + name + ": " + e);
+                      }
+                  }
+              }
+
+              private static Class<?> optifine() throws ClassNotFoundException {
+                  try {
+                      return Class.forName("shadersmod.client.Shaders");
+                  } catch (ClassNotFoundException e) {
+                      return Class.forName("net.optifine.shaders.Shaders");
+                  }
+              }
+
+              private void select(String pack) {
+                  try {
+                      Class<?> shaders = optifine();
+                      shaders.getMethod("setShaderPack", String.class).invoke(null, pack);
+                      shaders.getMethod("uninit").invoke(null);
+                      mc.renderGlobal.loadRenderers();
+                      manager.config.get("shader", "pacote", "OFF").set(pack);
+                      manager.config.save();
+                      status = pack.equals("OFF") ? "Shader desligado" : "Aplicado. Se a tela bugar, toque em Desligar.";
+                  } catch (ClassNotFoundException e) {
+                      status = "OptiFine nao encontrado";
+                  } catch (Exception e) {
+                      status = "Abra Opcoes > Video > Shaders e escolha o pacote";
+                  }
+              }
+
               @Override
               public void drawScreen(int mx, int my, float t) {
-                  int x = width / 2 - 115, y = height / 2 - 106;
-                  UI.panel(x, y, 230, 212);
+                  drawRect(0, 0, width, height, 0x90000000);
+                  int x = width / 2 - 180, y = height / 2 - 108;
+                  UI.panel(x, y, 360, 216);
                   UI.text("SHADERS", x + 10, y + 8, 1.1F, UI.ACCENT);
-                  UI.text("Toque para ativar. A previa e o proprio jogo.", x + 10, y + 21, 0.55F, UI.MUTED);
-                  for (int i = 0; i < LIST.length; i++) {
-                      int ry = y + 30 + i * 21;
-                      boolean on = active.equals(LIST[i][0]);
-                      UI.round(x + 8, ry, 214, 19, on || UI.over(mx, my, x + 8, ry, 214, 19) ? UI.HOVER : UI.CARD);
-                      UI.text(LIST[i][1], x + 14, ry + 3, 0.8F, on ? UI.ACCENT : UI.WHITE);
-                      UI.text(LIST[i][2], x + 14, ry + 12, 0.5F, UI.MUTED);
-                      if (on) UI.text("ATIVO", x + 190, ry + 6, 0.7F, UI.ACCENT);
+                  UI.text("ILUMINACAO (sem sombra)", x + 10, y + 24, 0.7F, UI.WHITE);
+                  UI.text("SHADERS (precisa OptiFine)", x + 185, y + 24, 0.7F, UI.WHITE);
+                  String light = manager.config.get("shader", "luz", 0).getString();
+                  for (int i = 0; i < LIGHT.length; i++) row(x + 8, y + 36 + i * 28, LIGHT[i], LIGHT_INFO[i], light.equals("" + i), mx, my);
+                  String pack = manager.config.get("shader", "pacote", "OFF").getString();
+                  for (int i = 0; i < FILES.length; i++) {
+                      row(x + 183, y + 36 + i * 28, NAMES[i], INFO[i], pack.equals(FILES[i] + ".zip"), mx, my);
                   }
-                  UI.button("Voltar", x + 65, y + 188, 100, 17, mx, my);
+                  UI.button("Desligar shader", x + 8, y + 150, 169, 18, mx, my);
+                  UI.text(status, x + 10, y + 180, 0.6F, UI.ACCENT);
+                  UI.button("Voltar", x + 130, y + 193, 100, 17, mx, my);
+              }
+
+              private void row(int x, int y, String name, String info, boolean on, int mx, int my) {
+                  UI.round(x, y, 169, 25, on || UI.over(mx, my, x, y, 169, 25) ? UI.HOVER : UI.CARD);
+                  if (on) drawRect(x, y + 4, x + 2, y + 21, UI.ACCENT);
+                  UI.text(name, x + 8, y + 4, 0.8F, on ? UI.ACCENT : UI.WHITE);
+                  UI.text(info, x + 8, y + 15, 0.55F, UI.MUTED);
               }
 
               @Override
               protected void mouseClicked(int mx, int my, int button) throws IOException {
-                  int x = width / 2 - 115, y = height / 2 - 106;
-                  for (int i = 0; i < LIST.length; i++) {
-                      if (UI.over(mx, my, x + 8, y + 30 + i * 21, 214, 19)) {
-                          active = LIST[i][0];
-                          manager.config.get("shader", "ativo", "").set(active);
+                  int x = width / 2 - 180, y = height / 2 - 108;
+                  for (int i = 0; i < LIGHT.length; i++) {
+                      if (UI.over(mx, my, x + 8, y + 36 + i * 28, 169, 25)) {
+                          Lighting.mode = i;
+                          manager.config.get("shader", "luz", 0).set(i);
                           manager.config.save();
+                          status = "Iluminacao: " + LIGHT[i];
                       }
                   }
-                  if (UI.over(mx, my, x + 65, y + 188, 100, 17)) mc.displayGuiScreen(parent);
+                  for (int i = 0; i < FILES.length; i++) {
+                      if (UI.over(mx, my, x + 183, y + 36 + i * 28, 169, 25)) select(FILES[i] + ".zip");
+                  }
+                  if (UI.over(mx, my, x + 8, y + 150, 169, 18)) select("OFF");
+                  if (UI.over(mx, my, x + 130, y + 193, 100, 17)) mc.displayGuiScreen(parent);
               }
 
               @Override
@@ -5567,7 +5836,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.7  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.8  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -6090,12 +6359,413 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.7","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.8","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
           FIM
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.7/' gradle.properties
+          mkdir -p src/main/resources/assets/badlayon/shaderpacks
+          base64 -d > src/main/resources/assets/badlayon/shaderpacks/BADLAY_01_Shadows.zip <<'B64'
+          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
+          UEsFBgAAAAAGAAYAhAEAAPUMAAAAAA==
+          B64
+          base64 -d > src/main/resources/assets/badlayon/shaderpacks/BADLAY_02_Light.zip <<'B64'
+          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
+          B64
+          base64 -d > src/main/resources/assets/badlayon/shaderpacks/BADLAY_03_Realism.zip <<'B64'
+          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
+          AA==
+          B64
+          base64 -d > src/main/resources/assets/badlayon/shaderpacks/BADLAY_04_Ultra.zip <<'B64'
+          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
+          B64
+          base64 -d > src/main/resources/assets/badlayon/shaderpacks/BADLAY_05_Cinematic.zip <<'B64'
+          UEsDBBQAAAAIADN9nV3u+njiiwcAALkVAAAVAAAAc2hhZGVycy9jb21wb3NpdGUuZnNolVhtb9s4
+          DP6eX6GhwGC3ruOXOEmRdsCwdi9Atw5tt+IwFIMaK6nvXDuwnTTJbf/9SEq2ZcdBbwHqRBZFUeTD
+          h1QPViLLozRhruf0DkIxixLBLi++X1yyoBrffHx7fnX38+b2+uLLh9uPzLEHAev32Q/H9mDgyxeO
+          HeBjdL+z7ur9LfPkAubCL18T+fbl59eru4tr5tqO0klaAnrh2h7+CO570zTJCxYlBcsfeZg+f+aL
+          a5Gn8bJA68+Y74y8CSkIXI+5jjdgbuAPmecMxjRZqpjFKS+VnEd5wZOpgPWuN7YdqWAAv9hwAI+x
+          A4+TIRqC07XZ1xfvLy/e3X66+nKjGe6gD5TdQS389kod0bGHmqRPY8c+qSU/XJ1fv/3rBicDTdKT
+          L5RnavF3l1ffzjsNuO/1lkk0S7MnlvOnRSwy75zNp2mcZpOOmVAsisdCrJ2uSemqfbNzvly79cQT
+          LwZs/rCczUT2NUv/FlOMz0vznxKEoegW+5yGIv4eieduKQWHUqhztsuSlZj6avoymj8WX9M86pJY
+          Jntmlot9S/7ZvGt6WmIu41FyU2QimReP7blZxp/EbfQk3qXLpBA7a1dwtLso3F2IEx8FHqCewSyJ
+          8ouN+JTccVK24tkmSuZon8eWK3iBhoYA/zQrDBosTPYvW9jrDeufsZiMNHBoskMEKTuCpzsBiS07
+          PEOcTVgmimWWsMWE/e5JjWhN6RWDNltYytAQ9PcYfOD1gK0g5fbBADZEGTLLgPUhmuABuI8R2hY+
+          zAmpUgaswMwt68M3hB9MkRsmaZQLZYS2t8ci2BtE0sxYmGAdjjI+LWAktdIb2BL/DJ/2xd3hRSlA
+          +nm1MI8SI0wLI7JoA8P1RrZrMd917ZFpovUDfxSM7WAQ+A0VD7sqwM9SB54UMtr8U53T/Tqd0nt/
+          qjN8wc4/06mi9hStDfzjFnuAMNhrUIHjKUS8HM/sjamFFJIxRqhLxD6nWdxEVQ52tjMeg9jiiBJg
+          pEBar0yTmQBaytTIEVoyBQJKgUAKRjOG2cFOMRUc9usXpg57c0ZkTKNNY27TmNuqkVn6An7r/o6j
+          gtFi/WXSeJVmzMA8X8PbY63QThgZ1XxzdFS6qbF2s7N2s7N201xbJVEKayngZJxBwaJfGwh6X/3u
+          KNXK0eUHT3oEQSvEwkC/HOMRHdezGBQccI3wzo26AFmSoI5YatpZS1OCeio/4ud3r34qP+N2fZYQ
+          pFZpFEKRAEBrGPIZFUk4XL2/rJsW8CbsOn9oJAYWzoZwVUqVvIYrJEf0ms6Ry5UllegAJFyCpLGn
+          AlYECa8UfBGmDcM4BncaQ52mfE2gLvA42gpDK2gQs/p9Xc7Mkm8R7wNiIZ10H9I0xhqHWULHf4O4
+          PIGPNv/Ik7ASOMW8GU56Vea8wuWvX7NXKNaApiyGPKSWjKg3f0rT4pEA0mraMClHVquVs8raJdlB
+          A4meWsgzxFwVo0hxS+4NlCE310u2rkuC5LBSBKKtJtmStQq2g2UHcGjZVIOvvG4tVO3Aj+TwkxGt
+          H0pW9Q3iiiOmZJwTCkpgsWP48jBcdR99iLEvNy53QqdrgMaeTeGTvSFqg2DoHQM7g5i2877sVESe
+          iBicuEif1dn5Q64hDGFpAnFDFahA09TxzFcYYFmhyfP2GtoKbJvhlO1eiAI9NokbgskuFT1FWUYp
+          S3y0hG4AlNAWuNABLpF5ADPIHcpmHEli94O2fIV4c2c7H6hkFkNpEWEnSUhjNKJoBlvGupJdG5U2
+          q+obLbLJLM2GgLtjcot0PBo5QMu1S4gyGd1k6gR4IJIwmjXx57cyYotVAGNmb9vJkk6n8TKXFyxH
+          p9aqhGAvBdemCHJ8DF+7xULrlagkRNLno3Hgn+CpJAaWK+S0ssetRDqCXdWdaZobHJyEHQknyjLo
+          fgWUvja2KnySKT2j7pKxTSz3kUK0met14RSIB3NBukfjbKxA1j7SL8uT7s5aJYQD+0usdKS9KVM7
+          vCyKMs9xlVnTksaJxNBwTVYyZrv81dA7LBm1uo8eavv1Gd5/OwEzaKHikW8xezUj8MZsMS8YEuU1
+          +FdlWJs6G3lQAx9Vm5UV8hRdxiCfwSodbOpGkxGvlFQkjWjyIMhgO4aA9jtbG9n/ZUhJfSalkZqG
+          +6jJccadkRYJAGZT8dxCtZFBhfoF1Vlf+ajxOrBdBcygS/c0XREwG0AIvFbFIgVeQLxglfag2sYy
+          x0cBAlBG7XbLIdASxekyZI0yNSKtozHpDrQyVVYveHrUX2gHpYbCL3PVkw31KJAly3yRLskMS52d
+          agIulf8E2cF9xX1d5EeXhWkcLbpuoWV3pTVKevtD0KunoGc9pTb/pQpK0IKF1JZF8qItfz3vXi/q
+          BRCjBd7cz2hXqlvYX3sDnY5JlGNjQ/RTLTps06vkwJ2mKOOb/P9QvDfo5Hh0CS/w/lN6gkanxDdy
+          tGnMbeScKTeuqQ6byD28yovdlp9Xdwc8bRfzqZuT4FnVT8qiqkiqculOl1tj8OisAe7xEJ9D6roM
+          sl9GA8e0UfVV/jevu5uUqJ+0wIqjefzzfcbn57zgP5x7We8GZRJIC3/3/gNQSwMEFAAAAAgAM32d
+          XQ4tITRgAAAAZQAAABUAAABzaGFkZXJzL2NvbXBvc2l0ZS52c2gVyrEKgCAQANDdrzhosSWqVZqa
+          g4b2kLQ4KA9OO4ro37P18QrxHJECNG2txPKNYQPxSwunGCWEDg6LQZfwwLbPI0VMf+9gTWxDXIkP
+          XZq8M+UwnHvCyV89Ebu6isnAqz5QSwMEFAAAAAgAM32dXW73EFRzAgAAagUAABEAAABzaGFkZXJz
+          L2ZpbmFsLmZzaIVU227aQBB991eMxIttqDEGE1wnrUggTSQKEtD2oYoqA4tZyZfENoSoyr93ZneN
+          nQSplnzbmXPmzJm1GweW5TxNoOPYWmPDtjxhMBn/HE/APb0vhssf8+HyfjaFjtVxod2G37blgm1d
+          uLhi0zmgEJ2OzOlYXTxdcCz74UR0Pb//drecjhcLAZM8A+TxFA0xOFX+zWy6nA8XSxGR2WWmTfR2
+          v166BryezGbfkbdbirXxxZELSnmVPJrd1uTYIkEWcR+0fcK3aRZDHsSPEcucEYTrNEoz/0xkwx6L
+          XcGOdhXcRmlQwIGz5198U+zOBe4YD3fF+8iaJQXLRsS4iNOUoIcge+FJCAe2dmB/8DXtkPINxAFP
+          dAP+aoAHxrogBMIVoJRinzFnpEvNLUQZVhaufK3Bt2rMX65w0grqwOMRcfSkC0cq5S2oFqRiwxcw
+          KVe0/qbkyQxVtZ69ivakT4IuyfA+fAXy/jOsI/RTD1a5ZIBPH60wwKT9aiG1uKAyWuoi3qRp+pUV
+          ebotZEddHXONWiiM0uePIRwB6DwpgGPM9vF2ibXw3myWHld9BJgjnnROAhyr63le3z9lCUs3PCs9
+          Xae5HhgtyHFigUGQ/Ckr9BNFU7RS4YX65vlBYjIxmzQyUziqRluCRX8IjoOj/n8CFwsTHv2mz1o4
+          q5S8imu5qWJ+1BWHkNdGe2gIcm6kozYVxSCxqEVokgisKb9SE3oWfjENlmz4trZJwix4oU2SFmU9
+          NSrH86iEO7igW6fTe1tGShS5RIF2K3j1G3uXL/lF5y4N5fTbadKKzA2jP7dZEN4oCNL3dNmyBJu1
+          n1vNgJaa6Kv2D1BLAwQUAAAACAAzfZ1dDi0hNGAAAABlAAAAEQAAAHNoYWRlcnMvZmluYWwudnNo
+          FcqxCoAgEADQ3a84aLElqlWamoOG9pC0OCgPTjuK6N+z9fEK8RyRAjRtrcTyjWED8UsLpxglhA4O
+          i0GX8MC2zyNFTH/vYE1sQ1yJD12avDPlMJx7wslfPRG7uorJwKs+UEsDBBQAAAAIADN9nV3/FUiI
+          CQEAALoBAAAaAAAAc2hhZGVycy9nYnVmZmVyc193YXRlci5mc2htkFFrgzAUhd/zKy70RUViFN3o
+          ZAOHlT3sYbiOPpRSMhtdQGNJo9sY++9L1IJbl4dL8t1zc06y6Jk88VaAHxC0OLCSCwabZL3K98nj
+          00MCBF9H4HmwJTjUhyjS5SoaMcHLHeoEL1vZwIk2x5rJIAXFPlQnWfxPq+bVm2roMUY9lZ9cVNCz
+          IoCu/wMG3S8WguJihsq6pQreqWJSw5YfoKFcWDZ8IdBrmCjg9hwmSK1p52o3G5zpOqMtsKxewZlr
+          zzndMYltFKOYl2ANrnBnvsPW09TMzv5sFHoOpHmyuX/JslX+fENCcLyhUdX7TNIqpYpuyU5HLOIL
+          7htu3jB6udqKTMXHxI7RN/oBUEsDBBQAAAAIADN9nV3FAZLU1wAAAG4BAAAaAAAAc2hhZGVycy9n
+          YnVmZmVyc193YXRlci52c2htkD1rwzAQhnf9ioMsdgchhwxtjOkQOgYydAslqInsHMgSnE+KQ5P/
+          XsmBfoTc+Lz3HC83i4YG9A6quRKamfAzsIFo9gvo97s3x8jnWkRNZ3Rd5nMI8Q5Y7I78jy2A0f1B
+          rfWa4aTZUIIeD9BrdEUJXwLSdHa38QNyLtJAy6Td0Hrqi7Ke8hATLtLWuxk5kFnrVHTcqg94yu46
+          WMYUrbyngyrlwDdt6vXQrB6Z1a+Z2ycxbay89XSDU/187ucxcoSmgWep4HKBO/oiVQmvUKVwCUqq
+          WlzFN1BLAwQUAAAACAAzfZ1d/GqTWQ0AAAALAAAAGgAAAHNoYWRlcnMvc2hhZGVycy5wcm9wZXJ0
+          aWVzS87JL00pts1PS+MCAFBLAwQUAAAACAAzfZ1dtoH8JYwAAAC0AAAAEgAAAHNoYWRlcnMvc2hh
+          ZG93LmZzaFWMzQrCMBCE73mKAS+NSGmDt+qt+BIisiRpWWhT2aZBEd/dVL04p2F+vk3yMvMUUJtK
+          LYG7SUbMNN4GL6ZF9PdGJZIHhx7JW4Ml/QV7RA4xRxM7jMSh0HgqZH1Ki+PKiIt40xbZ7TJAY/t7
+          rTvuUNiScEBV1hqOZ0vivl0/XE9CfUuRztUls2yjXuoNUEsDBBQAAAAIADN9nV0oM9ZlzwAAAC4B
+          AAASAAAAc2hhZGVycy9zaGFkb3cudnNoXY9Pa8MwDMXv/hQPdkk6yNJuOwyTU8+FHXYbY4TGzQSp
+          FWTFpB397lP2B0Z9MNZ7P0nPNzlIIo5Yb2qXWzlR7JHDfoMp+//CA5SimhT29+goKYsW38VY4hNj
+          NZ9w12AIsdePYilLrFBXT7i1e+2NOGPV2PvRQ4JOEjF6XFxm6nBsKRY2x8FOP7w/cyJdYjU4qLQx
+          HViORemvfVtzNuYvz5Xzy0/ZkMV7CbPtDbtWhebX+s0CmrqbBiWztszS1WWV9Kdt+a81GrHlgcW7
+          i/sCUEsBAhQDFAAAAAgAM32dXe76eOKLBwAAuRUAABUAAAAAAAAAAAAAAKSBAAAAAHNoYWRlcnMv
+          Y29tcG9zaXRlLmZzaFBLAQIUAxQAAAAIADN9nV0OLSE0YAAAAGUAAAAVAAAAAAAAAAAAAACkgb4H
+          AABzaGFkZXJzL2NvbXBvc2l0ZS52c2hQSwECFAMUAAAACAAzfZ1dbvcQVHMCAABqBQAAEQAAAAAA
+          AAAAAAAApIFRCAAAc2hhZGVycy9maW5hbC5mc2hQSwECFAMUAAAACAAzfZ1dDi0hNGAAAABlAAAA
+          EQAAAAAAAAAAAAAApIHzCgAAc2hhZGVycy9maW5hbC52c2hQSwECFAMUAAAACAAzfZ1d/xVIiAkB
+          AAC6AQAAGgAAAAAAAAAAAAAApIGCCwAAc2hhZGVycy9nYnVmZmVyc193YXRlci5mc2hQSwECFAMU
+          AAAACAAzfZ1dxQGS1NcAAABuAQAAGgAAAAAAAAAAAAAApIHDDAAAc2hhZGVycy9nYnVmZmVyc193
+          YXRlci52c2hQSwECFAMUAAAACAAzfZ1d/GqTWQ0AAAALAAAAGgAAAAAAAAAAAAAApIHSDQAAc2hh
+          ZGVycy9zaGFkZXJzLnByb3BlcnRpZXNQSwECFAMUAAAACAAzfZ1dtoH8JYwAAAC0AAAAEgAAAAAA
+          AAAAAAAApIEXDgAAc2hhZGVycy9zaGFkb3cuZnNoUEsBAhQDFAAAAAgAM32dXSgz1mXPAAAALgEA
+          ABIAAAAAAAAAAAAAAKSB0w4AAHNoYWRlcnMvc2hhZG93LnZzaFBLBQYAAAAACQAJAFwCAADSDwAA
+          AAA=
+          B64
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.8/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
