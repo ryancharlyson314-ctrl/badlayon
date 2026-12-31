@@ -591,7 +591,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.9", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "4.0", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -694,6 +694,7 @@ jobs:
                   manager.register(new InventoryAnim(), false);
                   manager.register(new MouseInput(), false);
                   manager.register(new Unlimited(), true);
+                  manager.register(new MegaFps(manager), false);
                   manager.register(new HitDelay(), false);
                   MinecraftForge.EVENT_BUS.register(new Lighting());
                   ShadersGui.install();
@@ -2451,6 +2452,7 @@ jobs:
                   add("Mouse Input Optimization", 2, "Mira sem atraso", "o 8 9 5;l 8 4 8 9;l 8 1 8 3;l 3 9 13 9");
                   add("No Hit Delay Fix", 2, "Golpe sem atraso visual", "l 3 13 11 5;l 9 3 13 7;l 2 11 5 14;l 1 4 5 4;l 2 7 6 7");
                   add("FPS Ilimitado", 7, "Sem trava de FPS", "l 1 8 5 4;l 5 4 8 8;l 8 8 11 12;l 11 12 15 8;l 15 8 11 4;l 11 4 8 8;l 8 8 5 12;l 5 12 1 8");
+                  add("MEGA FPS", 7, "Desempenho maximo", "l 9 1 3 9;l 3 9 8 9;l 8 9 6 15;l 6 15 13 6;l 13 6 8 6;l 8 6 9 1");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2610,6 +2612,126 @@ jobs:
                       failed = true;
                       System.out.println("[Bedlayon] iluminacao indisponivel: " + ex);
                   }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/MegaFps.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.Field;
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.settings.GameSettings;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          /** Poe o jogo e o OptiFine em desempenho maximo; ao desligar, devolve os valores. */
+          public class MegaFps extends Module {
+              private final ModuleManager manager;
+              private final Map<Field, Object> old = new LinkedHashMap<Field, Object>();
+              private boolean applied;
+
+              public MegaFps(ModuleManager manager) {
+                  super("MEGA FPS", Category.FPS);
+                  this.manager = manager;
+              }
+
+              private void set(String name, Object value) {
+                  try {
+                      Field f = GameSettings.class.getDeclaredField(name);
+                      f.setAccessible(true);
+                      Object now = f.get(Minecraft.getMinecraft().gameSettings);
+                      if (now == null || now.getClass() != value.getClass()) return;
+                      old.put(f, now);
+                      f.set(Minecraft.getMinecraft().gameSettings, value);
+                  } catch (NoSuchFieldException e) {
+                      // opcao que este OptiFine nao tem
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] " + name + ": " + e);
+                  }
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.phase != TickEvent.Phase.END || applied || mc.theWorld == null) return;
+                  applied = true;
+                  GameSettings s = mc.gameSettings;
+                  int distance = s.renderDistanceChunks, particles = s.particleSetting, clouds = s.clouds,
+                          ao = s.ambientOcclusion;
+                  boolean fancy = s.fancyGraphics, vbo = s.useVbo, bob = s.viewBobbing;
+                  undo = new Object[] {distance, particles, clouds, ao, fancy, vbo, bob};
+                  s.renderDistanceChunks = Math.min(distance, (int) o("Distancia maxima"));
+                  s.particleSetting = 2;
+                  s.clouds = 0;
+                  s.ambientOcclusion = 0;
+                  s.fancyGraphics = false;
+                  s.useVbo = true;
+                  if (is("Sem balanco da camera")) s.viewBobbing = false;
+
+                  // Fast Render desliga os efeitos de tela, entao so entra sem eles
+                  boolean effects = manager.find("Saturation").isEnabled() || manager.find("MotionBlur").isEnabled()
+                          || manager.find("Resolucao Esticada").isEnabled() || manager.find("InventoryBlur").isEnabled()
+                          || ShadersActive();
+                  set("ofFastRender", is("Fast Render") && !effects);
+                  set("ofFastMath", true);
+                  set("ofSmartAnimations", true);
+                  set("ofSmoothFps", false);
+                  set("ofSmoothWorld", true);
+                  set("ofLazyChunkLoading", true);
+                  set("ofRenderRegions", true);
+                  set("ofChunkUpdates", 1);
+                  set("ofDynamicLights", 3);
+                  set("ofFogType", 3);
+                  set("ofAoLevel", 0.0F);
+                  set("ofClouds", 3);
+                  set("ofTrees", 1);
+                  set("ofRain", 3);
+                  set("ofDroppedItems", 1);
+                  set("ofVignette", 1);
+                  set("ofConnectedTextures", 3);
+                  set("ofBetterGrass", 3);
+                  set("ofAnimatedWater", 2);
+                  set("ofAnimatedLava", 2);
+                  set("ofMipmapType", 0);
+                  for (String off : new String[] {"ofSky", "ofStars", "ofSunMoon", "ofCustomSky", "ofCustomColors",
+                          "ofCustomItems", "ofCustomEntityModels", "ofCustomGuis", "ofNaturalTextures", "ofEmissiveTextures",
+                          "ofRandomEntities", "ofRandomMobs", "ofBetterSnow", "ofSwampColors", "ofSmoothBiomes",
+                          "ofAnimatedFire", "ofAnimatedPortal", "ofAnimatedRedstone", "ofAnimatedExplosion", "ofAnimatedFlame",
+                          "ofAnimatedSmoke", "ofVoidParticles", "ofWaterParticles", "ofRainSplash", "ofPortalParticles",
+                          "ofPotionParticles", "ofFireworkParticles", "ofDrippingWaterLava", "ofAnimatedTerrain",
+                          "ofAnimatedTextures"}) {
+                      set(off, false);
+                  }
+                  mc.renderGlobal.loadRenderers();
+              }
+
+              private Object[] undo;
+
+              private boolean ShadersActive() {
+                  return !manager.config.get("shader", "pacote", "OFF").getString().equals("OFF");
+              }
+
+              @Override protected void onDisable() {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (!applied) return;
+                  applied = false;
+                  try {
+                      for (Map.Entry<Field, Object> e : old.entrySet()) e.getKey().set(mc.gameSettings, e.getValue());
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] " + e);
+                  }
+                  old.clear();
+                  GameSettings s = mc.gameSettings;
+                  s.renderDistanceChunks = (Integer) undo[0];
+                  s.particleSetting = (Integer) undo[1];
+                  s.clouds = (Integer) undo[2];
+                  s.ambientOcclusion = (Integer) undo[3];
+                  s.fancyGraphics = (Boolean) undo[4];
+                  s.useVbo = (Boolean) undo[5];
+                  s.viewBobbing = (Boolean) undo[6];
+                  if (mc.theWorld != null) mc.renderGlobal.loadRenderers();
               }
           }
           FIM
@@ -4544,6 +4666,7 @@ jobs:
                       s(m, "Sensibilidade horizontal %", 50, 200, 100); s(m, "Sensibilidade vertical %", 50, 200, 100);
                   }
                   if (n.equals("No Hit Delay Fix")) { f(m, "Animacao em todo clique", true); f(m, "Som ao atacar", false); f(m, "Diagnostico", false); }
+                  if (n.equals("MEGA FPS")) { s(m, "Distancia maxima", 2, 16, 6); f(m, "Fast Render", true); f(m, "Sem balanco da camera", false); }
                   if (m.isHud()) {
                       f(m, "Sombra", true);
                       f(m, "Mostrar rotulo", true);
@@ -5850,7 +5973,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.9  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V4.0  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -6418,7 +6541,7 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.9","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"4.0","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
@@ -6824,7 +6947,7 @@ jobs:
           ABIAAAAAAAAAAAAAAKSB0w4AAHNoYWRlcnMvc2hhZG93LnZzaFBLBQYAAAAACQAJAFwCAADSDwAA
           AAA=
           B64
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.9/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 4.0/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
