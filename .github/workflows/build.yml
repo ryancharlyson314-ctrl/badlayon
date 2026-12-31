@@ -197,7 +197,7 @@ jobs:
                   float[] sorted = Arrays.copyOf(SAMPLES, count);
                   Arrays.sort(sorted);
                   long[] gc = gc();
-                  String result = seconds + "s: media " + Math.round(count * 1000F / total) + ", 1% " + low(sorted, 0.01F)
+                  String result = seconds + "s: media " + Math.round(count * 1000F / total) + ", max " + Math.round(1000F / sorted[0]) + ", 1% " + low(sorted, 0.01F)
                           + ", 0.1% " + low(sorted, 0.001F) + ", travadas " + stutters + ", GC " + (gc[0] - gcTimes) + "x/"
                           + (gc[1] - gcMillis) + "ms, RAM " + memory + "MB";
                   manager.config.get("bench", "antes", "-").set(manager.config.get("bench", "ultimo", "-").getString());
@@ -224,6 +224,9 @@ jobs:
            * apenas enquanto o quadro e desenhado e devolvidos logo depois.
            */
           public class Camera extends Module {
+              /** true enquanto a camera livre esta segurada. */
+              public static boolean active;
+              private float realHead, realPrevHead;
               private float yaw, pitch, smoothYaw, smoothPitch;
               private float realYaw, realPrevYaw, realPitch, realPrevPitch;
               private boolean started, swapped;
@@ -243,6 +246,7 @@ jobs:
                   if (started) mc.gameSettings.thirdPersonView = oldView;
                   original = null;
                   started = false;
+                  active = false;
               }
 
               private void start(Minecraft mc) {
@@ -266,6 +270,7 @@ jobs:
                       }
                   };
                   started = true;
+                  active = true;
               }
 
               @SubscribeEvent
@@ -283,6 +288,11 @@ jobs:
                       return;
                   }
                   if (!started) start(mc);
+                  // a cabeca acompanha o corpo, nunca a camera
+                  realHead = p.rotationYaw;
+                  realPrevHead = p.prevRotationYaw;
+                  p.rotationYawHead = realHead;
+                  p.prevRotationYawHead = realPrevHead;
                   realYaw = p.rotationYaw;
                   realPrevYaw = p.prevRotationYaw;
                   realPitch = p.rotationPitch;
@@ -309,6 +319,8 @@ jobs:
               @SubscribeEvent
               public void onPre(RenderPlayerEvent.Pre e) {
                   if (swapped && e.entityPlayer == Minecraft.getMinecraft().thePlayer) {
+                      e.entityPlayer.rotationYawHead = realHead;
+                      e.entityPlayer.prevRotationYawHead = realPrevHead;
                       e.entityPlayer.rotationPitch = realPitch;
                       e.entityPlayer.prevRotationPitch = realPrevPitch;
                   }
@@ -579,7 +591,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.8", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "3.9", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -681,6 +693,7 @@ jobs:
                   manager.register(new Vegetation.Plain("Troca de Item Suave"), false);
                   manager.register(new InventoryAnim(), false);
                   manager.register(new MouseInput(), false);
+                  manager.register(new Unlimited(), true);
                   manager.register(new HitDelay(), false);
                   MinecraftForge.EVENT_BUS.register(new Lighting());
                   ShadersGui.install();
@@ -2437,6 +2450,7 @@ jobs:
                   add("Inventario Animado", 1, "Abre suave", "l 2 3 14 3;l 14 3 14 13;l 14 13 2 13;l 2 13 2 3;l 2 6 14 6;r 4 8 3 3;r 9 8 3 3");
                   add("Mouse Input Optimization", 2, "Mira sem atraso", "o 8 9 5;l 8 4 8 9;l 8 1 8 3;l 3 9 13 9");
                   add("No Hit Delay Fix", 2, "Golpe sem atraso visual", "l 3 13 11 5;l 9 3 13 7;l 2 11 5 14;l 1 4 5 4;l 2 7 6 7");
+                  add("FPS Ilimitado", 7, "Sem trava de FPS", "l 1 8 5 4;l 5 4 8 8;l 8 8 11 12;l 11 12 15 8;l 15 8 11 4;l 11 4 8 8;l 8 8 5 12;l 5 12 1 8");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -3889,7 +3903,7 @@ jobs:
                   public Background() { super("FPS em Segundo Plano", Category.FPS); }
                   @SubscribeEvent
                   public void onRender(TickEvent.RenderTickEvent e) {
-                      if (e.phase != TickEvent.Phase.END || Display.isActive()) return;
+                      if (e.phase != TickEvent.Phase.END || Display.isActive() || Display.isVisible()) return;
                       try {
                           Thread.sleep((long) (1000F / Math.max(1F, o("FPS fora do jogo"))));
                       } catch (InterruptedException ignored) {
@@ -4326,7 +4340,7 @@ jobs:
 
               private void sync() {
                   EntityPlayerSP p = Minecraft.getMinecraft().thePlayer;
-                  if (p == null || !is("Corrigir atraso da mira")) return;
+                  if (p == null || Camera.active || !is("Corrigir atraso da mira")) return;
                   p.rotationYawHead = p.rotationYaw;
                   p.prevRotationYawHead = p.prevRotationYaw;
               }
@@ -5836,7 +5850,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V3.8  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V3.9  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5954,6 +5968,51 @@ jobs:
                   float f = fade(opened);
                   if (f < 1F) Gui.drawRect(0, 0, w, h, (int) ((1F - f) * 200) << 24);
               }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Unlimited.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.Field;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiVideoSettings;
+          import net.minecraft.client.settings.GameSettings;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /** Tira o limite do jogo, o VSync e a trava de 30 FPS dos menus. */
+          public class Unlimited extends Module {
+              private Field max;
+              private boolean failed;
+
+              public Unlimited() { super("FPS Ilimitado", Category.FPS); }
+
+              private void max(float value) {
+                  if (failed) return;
+                  try {
+                      if (max == null) max = ReflectionHelper.findField(GameSettings.Options.class, "valueMax", "field_148272_O");
+                      max.setFloat(GameSettings.Options.FRAMERATE_LIMIT, value);
+                  } catch (Exception e) {
+                      failed = true;
+                      System.out.println("[Bedlayon] limite dos menus indisponivel: " + e);
+                  }
+              }
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  if (e.phase != TickEvent.Phase.END) return;
+                  Minecraft mc = Minecraft.getMinecraft();
+                  mc.gameSettings.limitFramerate = 260;
+                  if (mc.gameSettings.enableVsync) {
+                      mc.gameSettings.enableVsync = false;
+                      org.lwjgl.opengl.Display.setVSyncEnabled(false);
+                  }
+                  // o menu principal e travado em 30: com o maximo em 1 o jogo nao limita nada
+                  max(mc.currentScreen instanceof GuiVideoSettings ? 260F : 1F);
+              }
+
+              @Override protected void onDisable() { max(260F); }
           }
           FIM
           cat > src/main/java/com/client/pvp/VanillaHud.java <<'FIM'
@@ -6359,7 +6418,7 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"3.8","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"3.9","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
@@ -6765,7 +6824,7 @@ jobs:
           ABIAAAAAAAAAAAAAAKSB0w4AAHNoYWRlcnMvc2hhZG93LnZzaFBLBQYAAAAACQAJAFwCAADSDwAA
           AAA=
           B64
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.8/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 3.9/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
