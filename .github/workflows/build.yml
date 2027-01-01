@@ -591,7 +591,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "4.0", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "4.1", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -695,6 +695,8 @@ jobs:
                   manager.register(new MouseInput(), false);
                   manager.register(new Unlimited(), true);
                   manager.register(new MegaFps(manager), false);
+                  Tweak.register(manager);
+                  MinecraftForge.EVENT_BUS.register(new Tweak.Repair(manager));
                   manager.register(new HitDelay(), false);
                   MinecraftForge.EVENT_BUS.register(new Lighting());
                   ShadersGui.install();
@@ -2453,6 +2455,16 @@ jobs:
                   add("No Hit Delay Fix", 2, "Golpe sem atraso visual", "l 3 13 11 5;l 9 3 13 7;l 2 11 5 14;l 1 4 5 4;l 2 7 6 7");
                   add("FPS Ilimitado", 7, "Sem trava de FPS", "l 1 8 5 4;l 5 4 8 8;l 8 8 11 12;l 11 12 15 8;l 15 8 11 4;l 11 4 8 8;l 8 8 5 12;l 5 12 1 8");
                   add("MEGA FPS", 7, "Desempenho maximo", "l 9 1 3 9;l 3 9 8 9;l 8 9 6 15;l 6 15 13 6;l 13 6 8 6;l 8 6 9 1");
+                  add("Sem Nuvens", 7, "Tira as nuvens", "d 6 9 3;d 10 8 4;l 2 14 14 2");
+                  add("Graficos Rapidos", 7, "Desenho simples", "l 9 2 4 9;l 4 9 8 9;l 8 9 7 14;l 7 14 12 7;l 12 7 8 7;l 8 7 9 2");
+                  add("Sem Iluminacao Suave", 7, "Sombras dos cantos", "o 8 8 3;l 8 1 8 3;l 8 13 8 15;l 2 14 14 2");
+                  add("Sem Balanco da Camera", 7, "Tela parada", "r 3 4 10 8;l 1 14 15 14");
+                  add("Distancia Curta", 7, "Menos chunks", "o 8 8 2;o 8 8 6;l 8 8 14 8");
+                  add("Sem Ceu", 7, "Nao desenha o ceu", "l 2 5 14 5;l 2 5 2 11;l 14 5 14 11;l 2 14 14 2");
+                  add("Sem Neblina", 7, "Tira a neblina", "l 2 5 12 5;l 4 8 14 8;l 2 11 12 11;l 3 14 13 2");
+                  add("Sem Bioma Suave", 7, "Menos calculo de cor", "r 2 2 5 5;r 9 2 5 5;r 2 9 5 5");
+                  add("Arvores Rapidas", 7, "Folhas simples", "d 8 6 5;r 7 10 2 5");
+                  add("Sem Estrelas", 7, "Noite sem estrelas", "d 4 4 1;d 11 6 1.3;d 6 11 1;l 2 14 14 2");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -2667,7 +2679,6 @@ jobs:
                   s.clouds = 0;
                   s.ambientOcclusion = 0;
                   s.fancyGraphics = false;
-                  s.useVbo = true;
                   if (is("Sem balanco da camera")) s.viewBobbing = false;
 
                   // Fast Render desliga os efeitos de tela, entao so entra sem eles
@@ -2676,12 +2687,7 @@ jobs:
                           || ShadersActive();
                   set("ofFastRender", is("Fast Render") && !effects);
                   set("ofFastMath", true);
-                  set("ofSmartAnimations", true);
                   set("ofSmoothFps", false);
-                  set("ofSmoothWorld", true);
-                  set("ofLazyChunkLoading", true);
-                  set("ofRenderRegions", true);
-                  set("ofChunkUpdates", 1);
                   set("ofDynamicLights", 3);
                   set("ofFogType", 3);
                   set("ofAoLevel", 0.0F);
@@ -4666,7 +4672,8 @@ jobs:
                       s(m, "Sensibilidade horizontal %", 50, 200, 100); s(m, "Sensibilidade vertical %", 50, 200, 100);
                   }
                   if (n.equals("No Hit Delay Fix")) { f(m, "Animacao em todo clique", true); f(m, "Som ao atacar", false); f(m, "Diagnostico", false); }
-                  if (n.equals("MEGA FPS")) { s(m, "Distancia maxima", 2, 16, 6); f(m, "Fast Render", true); f(m, "Sem balanco da camera", false); }
+                  if (n.equals("MEGA FPS")) { s(m, "Distancia maxima", 2, 16, 6); f(m, "Fast Render", false); f(m, "Sem balanco da camera", false); }
+                  if (n.equals("Distancia Curta")) s(m, "Chunks", 2, 12, 6);
                   if (m.isHud()) {
                       f(m, "Sombra", true);
                       f(m, "Mostrar rotulo", true);
@@ -5973,7 +5980,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V4.0  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V4.1  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -5988,6 +5995,150 @@ jobs:
                       if (i == 3) mc.displayGuiScreen(new PerformanceGui(this, manager));
                       if (i == 4) mc.displayGuiScreen(new GuiOptions(this, mc.gameSettings));
                       if (i == 5) mc.shutdown();
+                  }
+              }
+          }
+          FIM
+          cat > src/main/java/com/client/pvp/Tweak.java <<'FIM'
+          package com.client.pvp;
+
+          import java.lang.reflect.Field;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.settings.GameSettings;
+          import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+          import net.minecraftforge.fml.common.gameevent.TickEvent;
+
+          /** Um ajuste grafico por mod: aplica ao ligar e devolve o valor antigo ao desligar. */
+          public abstract class Tweak extends Module {
+              private Object old;
+              private boolean applied;
+              private final boolean reload;
+
+              protected Tweak(String name, boolean reload) {
+                  super(name, Category.FPS);
+                  this.reload = reload;
+              }
+
+              protected abstract Object get(GameSettings s) throws Exception;
+
+              protected abstract void put(GameSettings s, Object value) throws Exception;
+
+              protected abstract Object wanted();
+
+              @SubscribeEvent
+              public void onTick(TickEvent.ClientTickEvent e) {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  if (e.phase != TickEvent.Phase.END || applied || mc.theWorld == null) return;
+                  applied = true;
+                  try {
+                      old = get(mc.gameSettings);
+                      put(mc.gameSettings, wanted());
+                      if (reload) mc.renderGlobal.loadRenderers();
+                  } catch (Exception ex) {
+                      old = null;
+                      System.out.println("[Bedlayon] " + name + " indisponivel: " + ex);
+                  }
+              }
+
+              @Override protected void onDisable() {
+                  Minecraft mc = Minecraft.getMinecraft();
+                  try {
+                      if (old != null) {
+                          put(mc.gameSettings, old);
+                          if (reload && mc.theWorld != null) mc.renderGlobal.loadRenderers();
+                      }
+                  } catch (Exception ex) {
+                      System.out.println("[Bedlayon] " + ex);
+                  }
+                  old = null;
+                  applied = false;
+              }
+
+              /** Opcao do OptiFine, achada pelo nome. */
+              private static final class Of extends Tweak {
+                  private final String field;
+                  private final Object value;
+
+                  Of(String name, String field, Object value, boolean reload) {
+                      super(name, reload);
+                      this.field = field;
+                      this.value = value;
+                  }
+
+                  private Field find() throws Exception {
+                      Field f = GameSettings.class.getDeclaredField(field);
+                      f.setAccessible(true);
+                      return f;
+                  }
+
+                  @Override protected Object get(GameSettings s) throws Exception { return find().get(s); }
+
+                  @Override protected void put(GameSettings s, Object v) throws Exception { find().set(s, v); }
+
+                  @Override protected Object wanted() { return value; }
+              }
+
+              public static void register(ModuleManager m) {
+                  m.register(new Tweak("Sem Nuvens", false) {
+                      @Override protected Object get(GameSettings s) { return s.clouds; }
+                      @Override protected void put(GameSettings s, Object v) { s.clouds = (Integer) v; }
+                      @Override protected Object wanted() { return 0; }
+                  }, false);
+                  m.register(new Tweak("Graficos Rapidos", true) {
+                      @Override protected Object get(GameSettings s) { return s.fancyGraphics; }
+                      @Override protected void put(GameSettings s, Object v) { s.fancyGraphics = (Boolean) v; }
+                      @Override protected Object wanted() { return false; }
+                  }, false);
+                  m.register(new Tweak("Sem Iluminacao Suave", true) {
+                      @Override protected Object get(GameSettings s) { return s.ambientOcclusion; }
+                      @Override protected void put(GameSettings s, Object v) { s.ambientOcclusion = (Integer) v; }
+                      @Override protected Object wanted() { return 0; }
+                  }, false);
+                  m.register(new Tweak("Sem Balanco da Camera", false) {
+                      @Override protected Object get(GameSettings s) { return s.viewBobbing; }
+                      @Override protected void put(GameSettings s, Object v) { s.viewBobbing = (Boolean) v; }
+                      @Override protected Object wanted() { return false; }
+                  }, false);
+                  m.register(new Tweak("Distancia Curta", false) {
+                      @Override protected Object get(GameSettings s) { return s.renderDistanceChunks; }
+                      @Override protected void put(GameSettings s, Object v) { s.renderDistanceChunks = (Integer) v; }
+                      @Override protected Object wanted() { return (int) o("Chunks"); }
+                  }, false);
+                  m.register(new Of("Sem Ceu", "ofSky", false, false), false);
+                  m.register(new Of("Sem Neblina", "ofFogType", 3, false), false);
+                  m.register(new Of("Sem Bioma Suave", "ofSmoothBiomes", false, true), false);
+                  m.register(new Of("Arvores Rapidas", "ofTrees", 1, true), false);
+                  m.register(new Of("Sem Estrelas", "ofStars", false, false), false);
+              }
+
+              /** Uma vez so: desfaz as opcoes de chunk que a 4.0 ligava e que podem sumir com blocos. */
+              public static class Repair {
+                  private final ModuleManager manager;
+                  private boolean done;
+
+                  public Repair(ModuleManager manager) {
+                      this.manager = manager;
+                  }
+
+                  @SubscribeEvent
+                  public void onTick(TickEvent.ClientTickEvent e) {
+                      Minecraft mc = Minecraft.getMinecraft();
+                      if (done || e.phase != TickEvent.Phase.END || mc.theWorld == null) return;
+                      done = true;
+                      if (manager.config.get("reparo", "chunks41", false).getBoolean()) return;
+                      for (String field : new String[] {"ofRenderRegions", "ofFastRender", "ofSmoothWorld", "ofLazyChunkLoading"}) {
+                          try {
+                              Field f = GameSettings.class.getDeclaredField(field);
+                              f.setAccessible(true);
+                              f.set(mc.gameSettings, false);
+                          } catch (Exception ex) {
+                              // este OptiFine nao tem a opcao
+                          }
+                      }
+                      mc.renderGlobal.loadRenderers();
+                      mc.gameSettings.saveOptions();
+                      manager.config.get("reparo", "chunks41", false).set(true);
+                      manager.config.save();
                   }
               }
           }
@@ -6541,7 +6692,7 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"4.0","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"4.1","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
@@ -6947,7 +7098,7 @@ jobs:
           ABIAAAAAAAAAAAAAAKSB0w4AAHNoYWRlcnMvc2hhZG93LnZzaFBLBQYAAAAACQAJAFwCAADSDwAA
           AAA=
           B64
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 4.0/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 4.1/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
