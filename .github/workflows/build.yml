@@ -591,7 +591,7 @@ jobs:
           import net.minecraftforge.fml.common.gameevent.InputEvent;
           import org.lwjgl.input.Keyboard;
 
-          @Mod(modid = "badlayon", name = "Bedlayon", version = "4.1", clientSideOnly = true)
+          @Mod(modid = "badlayon", name = "Bedlayon", version = "4.2", clientSideOnly = true)
           public class ClientPvP {
               private final KeyBinding menuKey =
                       new KeyBinding("Abrir menu", Keyboard.KEY_RSHIFT, "Bedlay Client");
@@ -696,6 +696,7 @@ jobs:
                   manager.register(new Unlimited(), true);
                   manager.register(new MegaFps(manager), false);
                   Tweak.register(manager);
+                  manager.register(new Frustum(), false);
                   MinecraftForge.EVENT_BUS.register(new Tweak.Repair(manager));
                   manager.register(new HitDelay(), false);
                   MinecraftForge.EVENT_BUS.register(new Lighting());
@@ -1824,6 +1825,73 @@ jobs:
               }
           }
           FIM
+          cat > src/main/java/com/client/pvp/Frustum.java <<'FIM'
+          package com.client.pvp;
+
+          import java.util.Map;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
+          import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
+          import net.minecraft.entity.Entity;
+          import net.minecraft.tileentity.TileEntity;
+          import net.minecraftforge.fml.relauncher.ReflectionHelper;
+
+          /**
+           * O jogo ja corta chunks e entidades fora da tela; isto corta tambem placas,
+           * baus, cabecas e banners que estao atras da camera.
+           */
+          public class Frustum extends Module {
+              private boolean installed;
+
+              public Frustum() { super("Frustum Culling", Category.FPS); }
+
+              @SuppressWarnings("unchecked")
+              @Override protected void onEnable() {
+                  if (installed) return;
+                  try {
+                      Map<Object, TileEntitySpecialRenderer<TileEntity>> map =
+                              (Map<Object, TileEntitySpecialRenderer<TileEntity>>) (Map<?, ?>) ReflectionHelper.getPrivateValue(
+                                      TileEntityRendererDispatcher.class, TileEntityRendererDispatcher.instance,
+                                      "mapSpecialRenderers", "field_147559_m");
+                      String[] names = {"Sign", "Chest", "EnderChest", "Skull", "Banner"};
+                      for (String n : names) {
+                          Class<?> type = Class.forName("net.minecraft.tileentity.TileEntity" + n);
+                          TileEntitySpecialRenderer<TileEntity> original = map.get(type);
+                          if (original != null) map.put(type, new Behind(original, this));
+                      }
+                      installed = true;
+                  } catch (Exception e) {
+                      System.out.println("[Bedlayon] frustum indisponivel: " + e);
+                  }
+              }
+
+              /** Fica instalado; desligado o mod, apenas repassa. */
+              private static final class Behind extends TileEntitySpecialRenderer<TileEntity> {
+                  private final TileEntitySpecialRenderer<TileEntity> original;
+                  private final Module owner;
+
+                  Behind(TileEntitySpecialRenderer<TileEntity> original, Module owner) {
+                      this.original = original;
+                      this.owner = owner;
+                      setRendererDispatcher(TileEntityRendererDispatcher.instance);
+                  }
+
+                  @Override
+                  public void renderTileEntityAt(TileEntity te, double x, double y, double z, float partial, int destroy) {
+                      Entity view = Minecraft.getMinecraft().getRenderViewEntity();
+                      if (owner.isEnabled() && view != null && Minecraft.getMinecraft().currentScreen == null) {
+                          double yaw = Math.toRadians(view.rotationYaw), pitch = Math.toRadians(view.rotationPitch);
+                          double dot = (x + 0.5) * -Math.sin(yaw) * Math.cos(pitch) + (y + 0.5 - view.getEyeHeight()) * -Math.sin(pitch)
+                                  + (z + 0.5) * Math.cos(yaw) * Math.cos(pitch);
+                          int mode = Minecraft.getMinecraft().gameSettings.thirdPersonView;
+                          if (mode == 2) dot = -dot;
+                          if (dot < (mode == 0 ? -2.0 : -6.0)) return;
+                      }
+                      original.renderTileEntityAt(te, x, y, z, partial, destroy);
+                  }
+              }
+          }
+          FIM
           cat > src/main/java/com/client/pvp/Hands.java <<'FIM'
           package com.client.pvp;
 
@@ -2465,6 +2533,16 @@ jobs:
                   add("Sem Bioma Suave", 7, "Menos calculo de cor", "r 2 2 5 5;r 9 2 5 5;r 2 9 5 5");
                   add("Arvores Rapidas", 7, "Folhas simples", "d 8 6 5;r 7 10 2 5");
                   add("Sem Estrelas", 7, "Noite sem estrelas", "d 4 4 1;d 11 6 1.3;d 6 11 1;l 2 14 14 2");
+                  add("Matematica Rapida", 7, "Calculos mais leves", "l 3 5 9 5;l 6 2 6 8;l 3 12 9 12;l 11 9 15 15;l 15 9 11 15");
+                  add("Sem Luz Dinamica", 7, "Sem luz de tocha na mao", "o 8 6 4;l 6 12 10 12;l 2 2 14 14");
+                  add("Sem Vinheta", 7, "Sem borda escura", "r 1 1 14 2;r 1 13 14 2;o 8 8 3");
+                  add("Itens no Chao Rapidos", 7, "Item em 2D", "r 5 5 6 6;l 2 14 14 14");
+                  add("Sem Texturas Conectadas", 7, "Vidro simples", "r 2 2 5 5;r 9 9 5 5");
+                  add("Sem Grama Melhorada", 7, "Grama simples", "l 3 14 5 8;l 8 14 8 6;l 13 14 11 8");
+                  add("Sem Ceu Customizado", 7, "Ceu padrao", "d 8 8 4;l 2 14 14 2");
+                  add("Sem Cores Customizadas", 7, "Cores padrao", "o 8 8 6;d 8 8 2;l 2 14 14 2");
+                  add("Sem Modelos Customizados", 7, "Mobs padrao", "r 5 2 6 5;r 6 8 4 7");
+                  add("Frustum Culling", 7, "Nao desenha o que esta atras", "l 2 8 14 2;l 2 8 14 14;l 14 2 14 14;d 2 8 1.5");
                   add("_cat1", -1, "", "t 2.2 9 3 0.5 8.5 5;t 13.8 9 13 0.5 7.5 5;d 8 9.5 6");
                   add("_cat2", -1, "", "t 3.3 7 3.8 2.2 7 4.8;h 8 9.5 5.2");
                   add("_cat3", -1, "", "d 5.4 8.8 1.1");
@@ -5893,6 +5971,7 @@ jobs:
               }
 
               @Override protected void onEnable() {
+                  if (!originals.isEmpty()) return;
                   try {
                       wrap(TileEntitySign.class, "Placas");
                       wrap(TileEntityChest.class, "Baus");
@@ -5903,15 +5982,6 @@ jobs:
                   } catch (Exception e) {
                       System.out.println("[Bedlayon] blocos especiais indisponivel: " + e);
                   }
-              }
-
-              @Override protected void onDisable() {
-                  try {
-                      for (Map.Entry<Class<?>, Object> e : originals.entrySet()) renderers().put(e.getKey(), e.getValue());
-                  } catch (Exception e) {
-                      System.out.println("[Bedlayon] " + e);
-                  }
-                  originals.clear();
               }
 
               private static final class Near extends TileEntitySpecialRenderer<TileEntity> {
@@ -5930,7 +6000,7 @@ jobs:
                   @Override
                   public void renderTileEntityAt(TileEntity te, double x, double y, double z, float partial, int destroy) {
                       float max = owner.o("Distancia");
-                      if (owner.is(option) && x * x + y * y + z * z > max * max) return;
+                      if (owner.isEnabled() && owner.is(option) && x * x + y * y + z * z > max * max) return;
                       original.renderTileEntityAt(te, x, y, z, partial, destroy);
                   }
               }
@@ -5980,7 +6050,7 @@ jobs:
                   UI.round(6, 6, 110, 24, 0xC0111A26);
                   Icons.draw("Name History", 10, 10, 16, Theme.accent);
                   UI.text(mc.getSession().getUsername(), 30, 14, 0.8F, UI.WHITE);
-                  UI.text("Bedlayon V4.1  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
+                  UI.text("Bedlayon V4.2  |  1.8.9", 6, height - 10, 0.8F, UI.MUTED);
                   UI.text("rtvzim10", width - 46, height - 10, 0.8F, UI.ACCENT);
                   UI.curtain(width, height, opened);
               }
@@ -6109,6 +6179,15 @@ jobs:
                   m.register(new Of("Sem Bioma Suave", "ofSmoothBiomes", false, true), false);
                   m.register(new Of("Arvores Rapidas", "ofTrees", 1, true), false);
                   m.register(new Of("Sem Estrelas", "ofStars", false, false), false);
+                  m.register(new Of("Matematica Rapida", "ofFastMath", true, false), false);
+                  m.register(new Of("Sem Luz Dinamica", "ofDynamicLights", 3, true), false);
+                  m.register(new Of("Sem Vinheta", "ofVignette", 1, false), false);
+                  m.register(new Of("Itens no Chao Rapidos", "ofDroppedItems", 1, false), false);
+                  m.register(new Of("Sem Texturas Conectadas", "ofConnectedTextures", 3, true), false);
+                  m.register(new Of("Sem Grama Melhorada", "ofBetterGrass", 3, true), false);
+                  m.register(new Of("Sem Ceu Customizado", "ofCustomSky", false, false), false);
+                  m.register(new Of("Sem Cores Customizadas", "ofCustomColors", false, true), false);
+                  m.register(new Of("Sem Modelos Customizados", "ofCustomEntityModels", false, false), false);
               }
 
               /** Uma vez so: desfaz as opcoes de chunk que a 4.0 ligava e que podem sumir com blocos. */
@@ -6692,7 +6771,7 @@ jobs:
           }
           FIM
           cat > src/main/resources/mcmod.info <<'FIM'
-          [{"modid":"badlayon","name":"Bedlayon","version":"4.1","mcversion":"1.8.9"}]
+          [{"modid":"badlayon","name":"Bedlayon","version":"4.2","mcversion":"1.8.9"}]
           FIM
           cat > src/main/resources/mixins.badlayon.json <<'FIM'
           {"package":"com.client.pvp.mixin","minVersion":"0.7","compatibilityLevel":"JAVA_8","mixins":[],"client":[]}
@@ -7098,7 +7177,7 @@ jobs:
           ABIAAAAAAAAAAAAAAKSB0w4AAHNoYWRlcnMvc2hhZG93LnZzaFBLBQYAAAAACQAJAFwCAADSDwAA
           AAA=
           B64
-          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 4.1/' gradle.properties
+          sed -i -e 's/^modid.*/modid = badlayon/' -e 's/^baseGroup.*/baseGroup = com.client.pvp/' -e 's/^version.*/version = 4.2/' gradle.properties
       - name: Compilar
         working-directory: mod
         run: |
